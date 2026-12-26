@@ -1,0 +1,9 @@
+[package]
+name = "xtask"
+description = "Build helpers for the firmware image and GCD packaging"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
