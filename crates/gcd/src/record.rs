@@ -31,6 +31,8 @@ pub enum Error {
     Truncated { offset: usize },
     /// A payload is longer than `0xffff` bytes and cannot be encoded.
     PayloadTooLong { len: usize },
+    /// An empty record of type `0xffff` would be read back as the end record.
+    EndRecordAsData,
 }
 
 impl fmt::Display for Error {
@@ -46,6 +48,9 @@ impl fmt::Display for Error {
                     "payload of {len} bytes exceeds the {MAX_PAYLOAD_LEN}-byte limit"
                 )
             }
+            Error::EndRecordAsData => {
+                write!(f, "an empty record of type 0xffff is the end marker")
+            }
         }
     }
 }
@@ -58,10 +63,14 @@ pub struct Record {
 }
 
 impl Record {
-    /// Builds a record. Fails if `payload` is longer than [`MAX_PAYLOAD_LEN`].
+    /// Builds a record. Fails if `payload` is longer than [`MAX_PAYLOAD_LEN`],
+    /// or if the record would be an end marker (type `0xffff`, empty payload).
     pub fn new(kind: u16, payload: Vec<u8>) -> Result<Self, Error> {
         if payload.len() > MAX_PAYLOAD_LEN {
             return Err(Error::PayloadTooLong { len: payload.len() });
+        }
+        if kind == END_TYPE && payload.is_empty() {
+            return Err(Error::EndRecordAsData);
         }
         Ok(Record { kind, payload })
     }
@@ -319,5 +328,11 @@ mod tests {
             })
         );
         assert!(Record::new(1, vec![0u8; MAX_PAYLOAD_LEN]).is_ok());
+    }
+
+    #[test]
+    fn record_rejects_empty_end_type() {
+        assert_eq!(Record::new(END_TYPE, vec![]), Err(Error::EndRecordAsData));
+        assert!(Record::new(END_TYPE, vec![0x42]).is_ok());
     }
 }
