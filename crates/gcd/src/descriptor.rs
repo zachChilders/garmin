@@ -183,8 +183,10 @@ pub fn parse_field_list(payload: &[u8]) -> Result<Vec<u16>, Error> {
         return Err(Error::OddFieldList { len: payload.len() });
     }
     let words: Vec<u16> = payload
-        .chunks_exact(2)
-        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|&c| u16::from_le_bytes(c))
         .collect();
     match words.split_last() {
         Some((&FIELD_LIST_END, ids)) => {
