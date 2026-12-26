@@ -7,7 +7,9 @@
 extern crate alloc;
 
 pub mod checksum;
+pub mod component;
 mod record;
 
 pub use checksum::Checksum;
+pub use component::ComponentHeader;
 pub use record::{parse, Error, Gcd, Record, END_TYPE, MAX_PAYLOAD_LEN, SIGNATURE};
