@@ -1,0 +1,9 @@
+[package]
+name = "gcd"
+description = "Read and write Garmin GCD update files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
