@@ -8,4 +8,5 @@ publish.workspace = true
 
 [dependencies]
 capstone = "0.14"
+clap = { version = "4", features = ["derive"] }
 gcd = { path = "../../crates/gcd", features = ["std"] }

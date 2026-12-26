@@ -1,41 +1,78 @@
-//! Analysis helper for region 0x0505 (the loader image) of the stock
-//! `Forerunner245_1370.gcd`.
+//! Analysis helper for one region of the stock `Forerunner245_1370.gcd`.
 //!
-//! Reads `$GCD_FIXTURES_DIR/Forerunner245_1370.gcd` and prints structural
-//! facts about the image: the vector table, literal-pool targets grouped by
-//! memory range, `msr msp` and `bx` sites, peripheral loads followed by a
-//! store, and printable strings with their addresses.
+//! Reads `$GCD_FIXTURES_DIR/Forerunner245_1370.gcd`, takes the region whose
+//! block type is `--region`, and treats it as loaded at `--base`.
 //!
-//! The output is for analysts and may contain firmware-derived strings. Do not
-//! commit it. Write only short excerpts into `docs/re/`.
+//! - `vectors`: the first words of the vector table, and the entry point.
+//! - `pools`: literal-pool values grouped by memory range, with the addresses
+//!   of the instructions that load each value (cross-references).
+//! - `strings`: printable strings with their addresses.
 //!
-//! The "flash write" and "jump to application" lists are heuristics that
-//! point at code to read by hand. They are not proof of behaviour.
+//! Output is addresses, counts and short text. It never prints raw firmware
+//! bytes. Strings can still come from firmware, so do not commit the output.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::path::Path;
 use std::process::ExitCode;
 
 use capstone::prelude::*;
+use clap::{Parser, Subcommand};
 use gcd::descriptor;
 
-/// Stock file that holds the loader region.
+/// Stock file that holds the regions this tool reads.
 const FIXTURE: &str = "Forerunner245_1370.gcd";
-/// Block type of the loader image.
-const LOADER_BLOCK: u16 = 0x0505;
-/// Address the loader image is linked to.
-const LOAD_BASE: u32 = 0x1ffc_0000;
-/// Number of vector-table words to print.
-const VECTOR_WORDS: usize = 16;
-/// Shortest printable run reported as a string.
-const MIN_STRING: usize = 6;
-/// Instructions after a peripheral load that are searched for a store.
-const STORE_WINDOW: usize = 12;
-/// Instructions after `msr msp` that are searched for a `bx`.
-const JUMP_WINDOW: usize = 16;
-/// Cap on printed lines per list, so the output stays readable.
-const LIST_CAP: usize = 40;
 
-/// The region as loaded at `base`.
+#[derive(Parser)]
+#[command(name = "fr245-re", version, about)]
+struct Cli {
+    /// Block type of the region in the stock file, in hex (for example 0x0505).
+    #[arg(long, global = true, value_parser = parse_hex)]
+    region: Option<u32>,
+    /// Address the region is linked at, in hex (for example 0x1ffc0000).
+    #[arg(long, global = true, value_parser = parse_hex)]
+    base: Option<u32>,
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Print the first vector-table words and the entry point.
+    Vectors {
+        /// How many words to print.
+        #[arg(long, default_value_t = 16)]
+        count: usize,
+    },
+    /// Print literal-pool values grouped by memory range, with referencing addresses.
+    Pools {
+        /// Most values to print per range.
+        #[arg(long, default_value_t = 40)]
+        cap: usize,
+        /// Most referencing addresses to print per value.
+        #[arg(long, default_value_t = 8)]
+        sites: usize,
+    },
+    /// Print printable strings with their addresses.
+    Strings {
+        /// Shortest string to print, in bytes.
+        #[arg(long, default_value_t = 6)]
+        min: usize,
+        /// Keep runs without four lowercase letters in a row. Much noisier.
+        #[arg(long)]
+        loose: bool,
+    },
+}
+
+/// Parses a hex number, with or without a `0x` prefix.
+fn parse_hex(text: &str) -> Result<u32, String> {
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    u32::from_str_radix(digits, 16).map_err(|e| format!("{text}: {e}"))
+}
+
+/// A region as loaded at `base`.
 pub struct Image {
     pub base: u32,
     pub bytes: Vec<u8>,
@@ -54,10 +91,15 @@ impl Image {
     pub fn end(&self) -> u32 {
         self.base.wrapping_add(self.bytes.len() as u32)
     }
+
+    /// True when `addr` lies inside the image.
+    pub fn contains(&self, addr: u32) -> bool {
+        addr >= self.base && addr < self.end()
+    }
 }
 
-/// Memory range of `addr` on a generic ARMv7-M map. The loader itself sits in
-/// the code-space range, which this chip uses as RAM.
+/// Memory range of `addr` on a generic ARMv7-M map. The chip's own map may
+/// differ; treat these names as labels.
 pub fn range_name(addr: u32) -> &'static str {
     match addr {
         0x0000_0000..=0x1fff_ffff => "code space 0x00000000-0x1fffffff",
@@ -66,6 +108,15 @@ pub fn range_name(addr: u32) -> &'static str {
         0x6000_0000..=0x9fff_ffff => "external RAM space 0x60000000-0x9fffffff",
         0xa000_0000..=0xdfff_ffff => "external device space 0xa0000000-0xdfffffff",
         0xe000_0000..=0xffff_ffff => "system space 0xe0000000-0xffffffff",
+    }
+}
+
+/// Range label for a loaded value: this image, or a generic range.
+fn value_range(image: &Image, value: u32) -> &'static str {
+    if image.contains(value) {
+        "this image"
+    } else {
+        range_name(value)
     }
 }
 
@@ -106,10 +157,10 @@ fn longest_lowercase_run(bytes: &[u8]) -> usize {
     best
 }
 
-/// Printable ASCII runs of at least `min` bytes that contain a run of four or
-/// more lowercase letters: `(address, text)`. The test drops most runs that
-/// are really Thumb code, but it is still noisy; read hits by hand.
-pub fn strings(image: &Image, min: usize) -> Vec<(u32, String)> {
+/// Printable ASCII runs of at least `min` bytes: `(address, text)`. Unless
+/// `loose`, a run must also contain four lowercase letters in a row, which
+/// drops most runs that are really Thumb code.
+pub fn strings(image: &Image, min: usize, loose: bool) -> Vec<(u32, String)> {
     let mut out = Vec::new();
     let mut start: Option<usize> = None;
     for (i, &b) in image.bytes.iter().chain(std::iter::once(&0u8)).enumerate() {
@@ -118,7 +169,8 @@ pub fn strings(image: &Image, min: usize) -> Vec<(u32, String)> {
             (true, None) => start = Some(i),
             (false, Some(s)) => {
                 let run = &image.bytes[s..i];
-                if run.len() >= min && longest_lowercase_run(run) >= 4 {
+                let keep = run.len() >= min && (loose || longest_lowercase_run(run) >= 4);
+                if keep {
                     let text = String::from_utf8_lossy(run).into_owned();
                     out.push((image.base + s as u32, text));
                 }
@@ -137,7 +189,7 @@ struct Insn {
     op_str: String,
 }
 
-/// Disassembles the image in Thumb mode. Undecodable halfwords are skipped.
+/// Disassembles the image in Thumb mode, linearly. Undecodable halfwords are skipped.
 fn disassemble(image: &Image) -> Result<Vec<Insn>, String> {
     let cs = Capstone::new()
         .arm()
@@ -175,18 +227,18 @@ fn disassemble(image: &Image) -> Result<Vec<Insn>, String> {
     Ok(out)
 }
 
-/// Loads the loader region from the stock fixture directory.
-pub fn load_region(fixtures_dir: &std::path::Path) -> Result<Image, String> {
-    let path = fixtures_dir.join(FIXTURE);
+/// Loads region `region` from the stock file in `fixtures`, linked at `base`.
+pub fn load_region(fixtures: &Path, region: u16, base: u32) -> Result<Image, String> {
+    let path = fixtures.join(FIXTURE);
     let bytes = std::fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     let gcd = gcd::parse(&bytes).map_err(|e| format!("{}: {e}", path.display()))?;
     let binaries = descriptor::binaries(&gcd).map_err(|e| format!("{}: {e}", path.display()))?;
-    let region = binaries
+    let found = binaries
         .iter()
-        .find(|b| b.descriptor().block_type() == Some(LOADER_BLOCK))
-        .ok_or_else(|| format!("{}: no 0x{LOADER_BLOCK:04x} region", path.display()))?;
-    let payload = region.payload();
-    if let Some(len) = region.descriptor().binary_len() {
+        .find(|b| b.descriptor().block_type() == Some(region))
+        .ok_or_else(|| format!("{}: no region 0x{region:04x}", path.display()))?;
+    let payload = found.payload();
+    if let Some(len) = found.descriptor().binary_len() {
         if len as usize != payload.len() {
             return Err(format!(
                 "region length {} does not match descriptor {len}",
@@ -195,246 +247,136 @@ pub fn load_region(fixtures_dir: &std::path::Path) -> Result<Image, String> {
         }
     }
     Ok(Image {
-        base: LOAD_BASE,
+        base,
         bytes: payload,
     })
 }
 
-fn print_vectors(image: &Image) -> Option<u32> {
-    println!("== Vector table (first {VECTOR_WORDS} words) ==");
+fn cmd_vectors(image: &Image, count: usize) {
+    println!("== Vector table (first {count} words) ==");
     let mut reset = None;
-    for i in 0..VECTOR_WORDS {
-        let addr = image.base + 4 * i as u32;
-        let Some(w) = image.word(addr) else { break };
+    for i in 0..count {
+        let addr = image.base.wrapping_add(4 * i as u32);
+        let Some(w) = image.word(addr) else {
+            println!("  [{i:02}] past the end of the image");
+            break;
+        };
         let note = match i {
-            0 => "initial SP".to_string(),
-            1 => "reset handler".to_string(),
-            _ => String::new(),
+            0 => "initial SP",
+            1 => "reset handler",
+            _ => "",
         };
         let thumb = if i > 0 && w & 1 == 1 { " (Thumb)" } else { "" };
-        println!("  [{i:02}] 0x{w:08x} {}{thumb} {note}", range_name(w));
+        println!(
+            "  [{i:02}] 0x{w:08x} {}{thumb} {note}",
+            value_range(image, w)
+        );
         if i == 1 {
             reset = Some(w & !1);
         }
     }
-    reset
-}
-
-/// Each literal load as `(site, literal address, loaded value)`. The value is
-/// the address the code uses, which is what matters for peripherals and
-/// jumps. Loads whose literal lies outside the image are dropped.
-fn literal_loads(image: &Image, insns: &[Insn]) -> Vec<(u32, u32, u32)> {
-    insns
-        .iter()
-        .filter_map(|insn| {
-            let at = literal_target(insn.addr, &insn.mnemonic, &insn.op_str)?;
-            let value = image.word(at)?;
-            Some((insn.addr, at, value))
-        })
-        .collect()
-}
-
-/// Where a loaded value points: into this image, or a memory range.
-fn value_range(image: &Image, value: u32) -> String {
-    if value >= image.base && value < image.end() {
-        "this image".to_string()
-    } else {
-        range_name(value).to_string()
-    }
-}
-
-fn print_literals(image: &Image, loads: &[(u32, u32, u32)]) {
-    println!("== Literal loads by loaded-value range ==");
-    let mut by_range: BTreeMap<String, (usize, BTreeSet<u32>)> = BTreeMap::new();
-    for &(_, _, value) in loads {
-        let entry = by_range.entry(value_range(image, value)).or_default();
-        entry.0 += 1;
-        entry.1.insert(value);
-    }
-    for (range, (sites, values)) in &by_range {
-        println!(
-            "  {range}: {sites} load sites, {} distinct values",
-            values.len()
-        );
-    }
-}
-
-fn print_peripherals(loads: &[(u32, u32, u32)]) {
-    println!("== Peripheral addresses loaded (distinct, capped at {LIST_CAP}) ==");
-    let mut seen: BTreeMap<u32, (u32, usize)> = BTreeMap::new();
-    for &(site, _, value) in loads {
-        if (0x4000_0000..=0x5fff_ffff).contains(&value) {
-            let entry = seen.entry(value).or_insert((site, 0));
-            entry.1 += 1;
+    match reset {
+        Some(entry) if image.contains(entry) => {
+            println!("entry (reset & !1) = 0x{entry:08x}, inside the image");
         }
-    }
-    if seen.is_empty() {
-        println!("  none");
-    }
-    for (value, (first_site, count)) in seen.iter().take(LIST_CAP) {
-        println!("  0x{value:08x}: {count} sites, first loaded at 0x{first_site:08x}");
-    }
-    if seen.len() > LIST_CAP {
-        println!("  ... {} more", seen.len() - LIST_CAP);
+        Some(entry) => println!("entry (reset & !1) = 0x{entry:08x}, outside the image"),
+        None => println!("no reset vector in the image"),
     }
 }
 
-fn print_jump_candidates(insns: &[Insn]) {
-    println!("== Stack-pointer resets and jumps (msr msp / bx / blx) ==");
-    let msr_total = insns.iter().filter(|i| i.mnemonic == "msr").count();
-    let bx_total = insns
-        .iter()
-        .filter(|i| i.mnemonic == "bx" || i.mnemonic == "blx")
-        .count();
-    let bx_non_lr = insns
-        .iter()
-        .filter(|i| (i.mnemonic == "bx" || i.mnemonic == "blx") && i.op_str != "lr")
-        .count();
-    println!("  msr instructions: {msr_total}; bx/blx: {bx_total} ({bx_non_lr} not via lr)");
-    let mut shown = 0;
-    for (i, insn) in insns.iter().enumerate() {
-        if insn.mnemonic == "msr" && insn.op_str.starts_with("msp") {
-            println!("  msr at 0x{:08x}: {}", insn.addr, insn.op_str);
-            let window = &insns[i + 1..insns.len().min(i + 1 + JUMP_WINDOW)];
-            for next in window {
-                if next.mnemonic == "bx" || next.mnemonic == "blx" {
-                    println!(
-                        "    then {} at 0x{:08x}: {}",
-                        next.mnemonic, next.addr, next.op_str
-                    );
-                    break;
-                }
-            }
-            shown += 1;
-        }
-    }
-    if shown == 0 {
-        println!("  none found");
-    }
-}
-
-/// `bx`/`blx` through a register whose nearest writer is a literal load of a
-/// code-space address outside this image. These are candidate jumps out of
-/// the loader, for example into the main application (heuristic).
-fn print_app_jumps(image: &Image, insns: &[Insn]) {
+fn cmd_pools(image: &Image, cap: usize, sites: usize) -> Result<(), String> {
+    let insns = disassemble(image)?;
     println!(
-        "== bx/blx via a register loaded from a literal, target outside this image (heuristic) =="
+        "{} instructions disassembled (Thumb, linear sweep)",
+        insns.len()
     );
-    let mut shown = 0;
-    let mut total = 0;
-    let (mut branches, mut with_writer, mut with_literal) = (0, 0, 0);
-    for (i, insn) in insns.iter().enumerate() {
-        if !(insn.mnemonic == "bx" || insn.mnemonic == "blx") || insn.op_str == "lr" {
-            continue;
-        }
-        branches += 1;
-        let reg = insn.op_str.trim();
-        let back = i.saturating_sub(JUMP_WINDOW);
-        let writer = insns[back..i]
-            .iter()
-            .rev()
-            .find(|p| p.op_str.split(',').next().map(str::trim) == Some(reg));
-        let Some(writer) = writer else { continue };
-        with_writer += 1;
-        let Some(at) = literal_target(writer.addr, &writer.mnemonic, &writer.op_str) else {
-            continue;
-        };
-        with_literal += 1;
-        let Some(value) = image.word(at) else {
-            continue;
-        };
-        let outside = !(value >= image.base && value < image.end());
-        if outside && value <= 0x1fff_ffff {
-            total += 1;
-            if shown < LIST_CAP {
-                println!(
-                    "  {} at 0x{:08x} ({reg}) <- literal at 0x{:08x} = 0x{value:08x}",
-                    insn.mnemonic, insn.addr, writer.addr
-                );
-            }
-            shown += 1;
-        }
-    }
-    println!(
-        "  {branches} bx/blx via non-lr registers; {with_writer} with a writer in {JUMP_WINDOW} insns; {with_literal} of those a literal load"
-    );
-    println!("  {total} candidates");
-}
 
-fn print_flash_candidates(image: &Image, insns: &[Insn]) {
-    println!("== Peripheral load followed by a store within {STORE_WINDOW} insns (heuristic) ==");
-    let mut shown = 0;
-    for (i, insn) in insns.iter().enumerate() {
+    // Range label -> loaded value -> instruction addresses that load it.
+    let mut by_range: BTreeMap<&'static str, BTreeMap<u32, Vec<u32>>> = BTreeMap::new();
+    let mut resolved = 0usize;
+    for insn in &insns {
         let Some(at) = literal_target(insn.addr, &insn.mnemonic, &insn.op_str) else {
             continue;
         };
-        let Some(t) = image.word(at) else { continue };
-        if !(0x4000_0000..=0x5fff_ffff).contains(&t) {
+        let Some(value) = image.word(at) else {
             continue;
+        };
+        resolved += 1;
+        by_range
+            .entry(value_range(image, value))
+            .or_default()
+            .entry(value)
+            .or_default()
+            .push(insn.addr);
+    }
+    println!("{resolved} literal loads resolved inside the image");
+
+    for (range, values) in &by_range {
+        let load_sites: usize = values.values().map(Vec::len).sum();
+        println!(
+            "== {range}: {} values, {load_sites} load sites ==",
+            values.len()
+        );
+        for (value, refs) in values.iter().take(cap) {
+            let shown: Vec<String> = refs
+                .iter()
+                .take(sites)
+                .map(|a| format!("0x{a:08x}"))
+                .collect();
+            let more = refs.len().saturating_sub(sites);
+            let tail = if more > 0 {
+                format!(" (+{more} more)")
+            } else {
+                String::new()
+            };
+            println!(
+                "  0x{value:08x}: {} sites: {}{tail}",
+                refs.len(),
+                shown.join(", ")
+            );
         }
-        let window = &insns[i + 1..insns.len().min(i + 1 + STORE_WINDOW)];
-        if let Some(store) = window.iter().find(|n| n.mnemonic.starts_with("str")) {
-            if shown < LIST_CAP {
-                println!(
-                    "  load 0x{:08x} -> 0x{t:08x}; store at 0x{:08x}: {} {}",
-                    insn.addr, store.addr, store.mnemonic, store.op_str
-                );
-            }
-            shown += 1;
+        if values.len() > cap {
+            println!("  ... {} more values", values.len() - cap);
         }
     }
-    println!("  {shown} candidates");
+    Ok(())
 }
 
-fn print_strings(image: &Image) {
-    let all = strings(image, MIN_STRING);
-    println!(
-        "== Strings of {MIN_STRING}+ printable bytes ({} total, first {LIST_CAP}) ==",
-        all.len()
-    );
-    for (addr, text) in all.iter().take(LIST_CAP) {
+fn cmd_strings(image: &Image, min: usize, loose: bool) {
+    let found = strings(image, min, loose);
+    println!("== Strings of {min}+ bytes ({} total) ==", found.len());
+    for (addr, text) in &found {
         println!("  0x{addr:08x}: {text}");
     }
 }
 
-fn run(fixtures: &std::path::Path) -> Result<(), String> {
-    let image = load_region(fixtures)?;
+fn run(cli: &Cli, fixtures: &Path) -> Result<(), String> {
+    let raw_region = cli.region.ok_or("--region is required")?;
+    let base = cli.base.ok_or("--base is required")?;
+    let region = u16::try_from(raw_region)
+        .map_err(|_| format!("region 0x{raw_region:x} is not a block type"))?;
+    let image = load_region(fixtures, region, base)?;
     println!(
-        "region 0x{LOADER_BLOCK:04x}: {} bytes, 0x{:08x}..0x{:08x}",
+        "region 0x{region:04x}: {} bytes at 0x{:08x}..0x{:08x}",
         image.bytes.len(),
         image.base,
         image.end()
     );
-    let reset = print_vectors(&image);
-    match reset {
-        Some(entry) if entry >= image.base && entry < image.end() => {
-            println!("  entry (reset & !1) = 0x{entry:08x}, inside the image");
-        }
-        Some(entry) => println!("  entry (reset & !1) = 0x{entry:08x}, outside the image"),
-        None => println!("  no reset vector in the image"),
+    match &cli.command {
+        Command::Vectors { count } => cmd_vectors(&image, *count),
+        Command::Pools { cap, sites } => cmd_pools(&image, *cap, *sites)?,
+        Command::Strings { min, loose } => cmd_strings(&image, *min, *loose),
     }
-    let insns = disassemble(&image)?;
-    println!(
-        "disassembled {} instructions (Thumb, linear sweep)",
-        insns.len()
-    );
-    let loads = literal_loads(&image, &insns);
-    println!("{} literal loads resolved inside the image", loads.len());
-    print_literals(&image, &loads);
-    print_peripherals(&loads);
-    print_jump_candidates(&insns);
-    print_app_jumps(&image, &insns);
-    print_flash_candidates(&image, &insns);
-    print_strings(&image);
     Ok(())
 }
 
 fn main() -> ExitCode {
+    let cli = Cli::parse();
     let Some(dir) = std::env::var_os("GCD_FIXTURES_DIR") else {
         eprintln!("fr245-re: GCD_FIXTURES_DIR is not set");
         return ExitCode::from(2);
     };
-    match run(std::path::Path::new(&dir)) {
+    match run(&cli, Path::new(&dir)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(message) => {
             eprintln!("fr245-re: {message}");
@@ -446,6 +388,13 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_hex_with_and_without_prefix() {
+        assert_eq!(parse_hex("0x0505"), Ok(0x0505));
+        assert_eq!(parse_hex("1ffc0000"), Ok(0x1ffc_0000));
+        assert!(parse_hex("0xzz").is_err());
+    }
 
     #[test]
     fn ranges_cover_the_map() {
@@ -494,12 +443,12 @@ mod tests {
     }
 
     #[test]
-    fn strings_respect_the_minimum_length() {
+    fn strings_respect_the_minimum_length_and_case_rule() {
         let image = Image {
             base: 0x1000,
-            bytes: b"\x00abcdef\x00xy\x00hello!".to_vec(),
+            bytes: b"\x00abcdef\x00xy\x00hello!\x00SCACIC\x00".to_vec(),
         };
-        let found = strings(&image, 6);
+        let found = strings(&image, 6, false);
         assert_eq!(
             found,
             vec![
@@ -507,6 +456,8 @@ mod tests {
                 (0x100b, "hello!".to_string())
             ]
         );
+        // Loose mode keeps the all-caps run as well.
+        assert_eq!(strings(&image, 6, true).len(), 3);
     }
 
     #[test]
@@ -514,9 +465,9 @@ mod tests {
         let Some(dir) = std::env::var_os("GCD_FIXTURES_DIR") else {
             return;
         };
-        let image = load_region(std::path::Path::new(&dir)).unwrap();
-        assert_eq!(image.word(LOAD_BASE), Some(0x1ffe_b080));
-        assert_eq!(image.word(LOAD_BASE + 4), Some(0x1ffc_01f1));
+        let image = load_region(Path::new(&dir), 0x0505, 0x1ffc_0000).unwrap();
+        assert_eq!(image.word(0x1ffc_0000), Some(0x1ffe_b080));
+        assert_eq!(image.word(0x1ffc_0004), Some(0x1ffc_01f1));
         assert_eq!(image.bytes.len(), 37_120);
     }
 }
