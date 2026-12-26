@@ -1,0 +1,9 @@
+# libFuzzer dictionary for the parse target. Synthetic tokens only, no Garmin data.
+# File signature.
+signature="GARMINd\x00"
+# End record: type 0xffff, length 0.
+end="\xff\xff\x00\x00"
+# Checksum fixer record header: type 1, length 1.
+fixer="\x01\x00\x01\x00"
+# Zero padding record: type 2, length 0.
+pad="\x02\x00\x00\x00"
