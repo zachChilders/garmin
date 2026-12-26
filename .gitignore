@@ -1,0 +1,10 @@
+/target
+**/target
+# Garmin firmware and anything extracted from it must never be committed.
+*.gcd
+*.GCD
+*.bin
+*.rcp
+*.elf
+fixtures/
+local/
