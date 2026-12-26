@@ -62,6 +62,26 @@ enum Command {
         /// The GCD file to write.
         out: PathBuf,
     },
+    /// Replace binary regions of a template GCD and write the result.
+    ///
+    /// Headers and descriptors are copied from the template. In each replaced
+    /// region only the binary length (0x2015) changes, plus the version
+    /// (0x100d) when `--version` is given.
+    Pack {
+        /// The stock GCD to take headers and descriptors from.
+        #[arg(long)]
+        template: PathBuf,
+        /// A region to replace, as BLOCK=FILE, for example 0x02bd=fw.bin.
+        /// Repeat the option for more regions.
+        #[arg(long = "region", value_name = "BLOCK=FILE", required = true)]
+        regions: Vec<String>,
+        /// Version to write to field 0x100d of the replaced regions.
+        #[arg(long, value_name = "N", value_parser = parse_u16)]
+        version: Option<u16>,
+        /// The GCD file to write.
+        #[arg(short, long)]
+        out: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -77,6 +97,12 @@ fn main() -> ExitCode {
         }),
         Command::Dump { gcd, outbase } => cmd_dump(&gcd, &outbase).map(|()| ExitCode::SUCCESS),
         Command::Compile { rcp, out } => cmd_compile(&rcp, &out).map(|()| ExitCode::SUCCESS),
+        Command::Pack {
+            template,
+            regions,
+            version,
+            out,
+        } => cmd_pack(&template, &regions, version, &out).map(|()| ExitCode::SUCCESS),
     };
     result.unwrap_or_else(|message| {
         eprintln!("gcd: {message}");
@@ -219,4 +245,35 @@ fn cmd_dump(path: &Path, outbase: &str) -> Result<(), String> {
 fn cmd_compile(rcp: &Path, out: &Path) -> Result<(), String> {
     let gcd = recipe::compile_file(rcp).map_err(|e| format!("{}: {e}", rcp.display()))?;
     write(out, gcd.to_bytes())
+}
+
+fn cmd_pack(
+    template: &Path,
+    regions: &[String],
+    version: Option<u16>,
+    out: &Path,
+) -> Result<(), String> {
+    let stock = load(template)?;
+    let mut files = Vec::new();
+    for spec in regions {
+        let (block, path) = spec
+            .split_once('=')
+            .ok_or_else(|| format!("--region {spec}: expected BLOCK=FILE"))?;
+        let block = parse_u16(block).map_err(|e| format!("--region {spec}: {e}"))?;
+        let data = fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+        files.push((block, data));
+    }
+    let slices: Vec<(u16, &[u8])> = files.iter().map(|(b, d)| (*b, d.as_slice())).collect();
+    let packed = gcd::pack::pack(&stock, &slices, version).map_err(|e| e.to_string())?;
+    write(out, packed.to_bytes())
+}
+
+/// Parses a 16-bit number given as `0x` hex or decimal.
+fn parse_u16(text: &str) -> Result<u16, String> {
+    let n = match text.strip_prefix("0x") {
+        Some(hex) => u32::from_str_radix(hex, 16),
+        None => text.parse::<u32>(),
+    }
+    .map_err(|e| format!("'{text}' is not a number: {e}"))?;
+    u16::try_from(n).map_err(|_| format!("'{text}' does not fit in 16 bits"))
 }

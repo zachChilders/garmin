@@ -18,18 +18,17 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
-use crate::checksum::Checksum;
+use crate::checksum::fix_rectifiers;
 use crate::descriptor::{
     self, Descriptor, Value, Width, FID_BINARY_LEN, FID_BLOCK_TYPE, TYPE_FIELD_LIST, TYPE_VALUES,
 };
-use crate::record::{Error as RecordError, Gcd, Record, MAX_PAYLOAD_LEN, SIGNATURE};
+use crate::record::{Error as RecordError, Gcd, Record, MAX_PAYLOAD_LEN};
 
 const GCD_DUMP: &str = "GCD_DUMP";
 const DUMP_BY: &str = "grmn-gcd";
 const DUMP_VER: &str = "1";
 
-/// Largest binary payload per record, as in the Python reference.
-pub const MAX_BLOCK_LEN: usize = 0xff00;
+pub use crate::record::MAX_BLOCK_LEN;
 
 const TYPE_RECTIFIER: u16 = 0x0001;
 const TYPE_PADDING: u16 = 0x0002;
@@ -125,7 +124,7 @@ pub fn dump(gcd: &Gcd, basename: &str, source: &str) -> Result<Dump, Error> {
 
     let mut i = 0;
     while i < records.len() {
-        if let Some(run) = binary_run(records, i)? {
+        if let Some(run) = descriptor::run_at(records, i)? {
             let first = i + 2;
             let path = format!("{basename}_{:04x}_{first:x}.bin", run.block);
             let data: Vec<u8> = records[first..run.end]
@@ -179,7 +178,7 @@ where
             records.push(generic_record(section)?);
         }
     }
-    Ok(Gcd::from_records(fix_checksums(records)?))
+    Ok(Gcd::from_records(fix_rectifiers(records)?))
 }
 
 /// Compiles the recipe at `path`. Binary paths are read as written, relative
@@ -423,29 +422,6 @@ fn optional_hex(section: &Section) -> Result<Vec<u8>, Error> {
     }
 }
 
-/// Recomputes every rectifier so that the running sum is 0 mod 256 after it.
-fn fix_checksums(records: Vec<Record>) -> Result<Vec<Record>, RecordError> {
-    let mut sum = Checksum::new();
-    sum.add(&SIGNATURE);
-    let mut out = Vec::with_capacity(records.len());
-    for record in records {
-        if record.kind() == TYPE_RECTIFIER {
-            sum.add(&[0x01, 0x00, 0x01, 0x00]);
-            let fixer = sum.fixer();
-            sum.add(&[fixer]);
-            out.push(Record::new(TYPE_RECTIFIER, vec![fixer])?);
-        } else {
-            // Every payload is at most 0xffff bytes, so the length fits in a u16.
-            let len = record.payload().len() as u16;
-            sum.add(&record.kind().to_le_bytes());
-            sum.add(&len.to_le_bytes());
-            sum.add(record.payload());
-            out.push(record);
-        }
-    }
-    Ok(out)
-}
-
 /// Parses an integer as Python's `int(s, 0)` does for the forms recipes use:
 /// `0x` hex or decimal.
 fn parse_int(s: &str) -> Option<u64> {
@@ -478,45 +454,6 @@ fn nibble(b: u8) -> Option<u8> {
 }
 
 // ---- Writing -------------------------------------------------------------
-
-/// A field list and its binary records, found at one position in the file.
-struct Run {
-    descriptor: Descriptor,
-    block: u16,
-    /// Index one past the last binary record.
-    end: usize,
-}
-
-/// If `records[i]` is a field list, `records[i + 1]` its values, and the
-/// records after them are binary records of its block type, returns the run.
-fn binary_run(records: &[Record], i: usize) -> Result<Option<Run>, Error> {
-    let (Some(list), Some(values)) = (records.get(i), records.get(i + 1)) else {
-        return Ok(None);
-    };
-    if list.kind() != TYPE_FIELD_LIST || values.kind() != TYPE_VALUES {
-        return Ok(None);
-    }
-    let fids = descriptor::parse_field_list(list.payload())?;
-    let descriptor = Descriptor::from_values(&fids, values.payload())?;
-    let Some(block) = descriptor.block_type() else {
-        return Ok(None);
-    };
-    let start = i + 2;
-    let count = records
-        .get(start..)
-        .unwrap_or(&[])
-        .iter()
-        .take_while(|r| r.kind() == block)
-        .count();
-    if count == 0 {
-        return Ok(None);
-    }
-    Ok(Some(Run {
-        descriptor,
-        block,
-        end: start + count,
-    }))
-}
 
 fn value_text(value: &Value) -> String {
     match value {
@@ -571,6 +508,7 @@ fn write_generic(out: &mut String, index: usize, record: &Record) {
 mod tests {
     use super::*;
     use crate::descriptor::binaries;
+    use crate::record::SIGNATURE;
     use alloc::string::ToString;
     use std::collections::HashMap;
 

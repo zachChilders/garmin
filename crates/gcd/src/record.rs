@@ -21,6 +21,11 @@ const HEADER_LEN: usize = 4;
 /// Largest payload a single record can hold (the length field is a `u16`).
 pub const MAX_PAYLOAD_LEN: usize = u16::MAX as usize;
 
+/// Largest binary payload per record, as in the Python reference
+/// (`MAX_BLOCK_LENGTH`). A few stock regions use a larger first record; see
+/// the recipe module notes.
+pub const MAX_BLOCK_LEN: usize = 0xff00;
+
 /// Errors from parsing or building GCD data. Parsing never panics.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
