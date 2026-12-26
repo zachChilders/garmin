@@ -11,6 +11,7 @@ extern crate std;
 pub mod checksum;
 pub mod component;
 pub mod descriptor;
+pub mod pack;
 #[cfg(feature = "std")]
 pub mod recipe;
 mod record;

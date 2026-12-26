@@ -3,6 +3,13 @@
 //! A type-1 record holds a one-byte fixer. The file is valid when the byte sum
 //! of everything up to and including that fixer is 0 mod 256.
 
+use alloc::vec::Vec;
+
+use crate::record::{Error as RecordError, Record, SIGNATURE};
+
+/// Record type of a type-1 checksum fixer.
+const TYPE_RECTIFIER: u16 = 0x0001;
+
 /// Running wrapping `u8` sum over the bytes of a GCD file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Checksum {
@@ -60,6 +67,31 @@ impl Checksum {
         let without_last = self.sum.wrapping_sub(self.last_byte);
         0u8.wrapping_sub(without_last)
     }
+}
+
+/// Sets each type-1 record to the fixer that makes the running sum 0 mod 256
+/// after it. The sum covers the signature, then each record's header and
+/// payload in order. A fixer's own header is `01 00 01 00`.
+pub(crate) fn fix_rectifiers(records: Vec<Record>) -> Result<Vec<Record>, RecordError> {
+    let mut sum = Checksum::new();
+    sum.add(&SIGNATURE);
+    let mut out = Vec::with_capacity(records.len());
+    for record in records {
+        if record.kind() == TYPE_RECTIFIER {
+            sum.add(&[0x01, 0x00, 0x01, 0x00]);
+            let fixer = sum.fixer();
+            sum.add(&[fixer]);
+            out.push(Record::new(TYPE_RECTIFIER, alloc::vec![fixer])?);
+        } else {
+            // Every payload is at most 0xffff bytes, so the length fits in a u16.
+            let len = record.payload().len() as u16;
+            sum.add(&record.kind().to_le_bytes());
+            sum.add(&len.to_le_bytes());
+            sum.add(record.payload());
+            out.push(record);
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

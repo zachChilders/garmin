@@ -308,6 +308,60 @@ impl Descriptor {
         }
         out
     }
+
+    /// Replaces the value of field `id`. Returns `false`, and changes nothing,
+    /// if the descriptor has no such field or the new value has another width.
+    pub fn set_value(&mut self, id: u16, value: Value) -> bool {
+        let same_width =
+            |old: &Value| core::mem::discriminant(old) == core::mem::discriminant(&value);
+        match self.fields.iter_mut().find(|f| f.id == id) {
+            Some(field) if same_width(&field.value) => {
+                field.value = value;
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+/// A field list, its values, and the binary records of its block type that
+/// follow them.
+pub(crate) struct Run {
+    pub(crate) descriptor: Descriptor,
+    pub(crate) block: u16,
+    /// Index one past the last binary record.
+    pub(crate) end: usize,
+}
+
+/// If `records[i]` is a field list, `records[i + 1]` its values, and the
+/// records after them are binary records of its block type, returns the run.
+pub(crate) fn run_at(records: &[Record], i: usize) -> Result<Option<Run>, Error> {
+    let (Some(list), Some(values)) = (records.get(i), records.get(i + 1)) else {
+        return Ok(None);
+    };
+    if list.kind() != TYPE_FIELD_LIST || values.kind() != TYPE_VALUES {
+        return Ok(None);
+    }
+    let fids = parse_field_list(list.payload())?;
+    let descriptor = Descriptor::from_values(&fids, values.payload())?;
+    let Some(block) = descriptor.block_type() else {
+        return Ok(None);
+    };
+    let start = i + 2;
+    let count = records
+        .get(start..)
+        .unwrap_or(&[])
+        .iter()
+        .take_while(|r| r.kind() == block)
+        .count();
+    if count == 0 {
+        return Ok(None);
+    }
+    Ok(Some(Run {
+        descriptor,
+        block,
+        end: start + count,
+    }))
 }
 
 /// A descriptor and the binary records that carry its region's payload.
