@@ -8,6 +8,7 @@ extern crate alloc;
 
 pub mod checksum;
 pub mod component;
+pub mod descriptor;
 mod record;
 
 pub use checksum::Checksum;
