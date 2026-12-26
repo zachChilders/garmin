@@ -2,7 +2,7 @@
 
 Source: region `0x02bd` of `Forerunner245_1370.gcd` (5 079 040 bytes, 0x4d8000).
 Dumped with `gcd dump` into a temp directory outside the repo. No image bytes
-are committed. Analysis script: `tools/re/analyze_image.py IMAGE.bin` (prints
+are committed. Analysis script: `scripts/re/02bd_header.py IMAGE.bin` (prints
 offsets, counts and hashes only).
 
 ## Result
@@ -76,5 +76,5 @@ bytes, and none of these functions matches a word there.
 
 ```sh
 gcd dump "$GCD_FIXTURES_DIR/Forerunner245_1370.gcd" /tmp/r2/base
-python3 -I tools/re/analyze_image.py /tmp/r2/base_02bd_d.bin
+python3 -I scripts/re/02bd_header.py /tmp/r2/base_02bd_d.bin
 ```

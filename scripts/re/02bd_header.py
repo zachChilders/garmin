@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Analyse a raw Cortex-M image: load base, header fields, and checksum candidates.
 
-Usage: analyze_image.py IMAGE.bin
+Usage: scripts/re/02bd_header.py IMAGE.bin
 
 Prints offsets, counts, and hashes only. It never prints image bytes beyond
 single 32-bit words, and it writes nothing. Run it on binaries that stay
