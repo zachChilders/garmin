@@ -5,10 +5,14 @@
 #![no_std]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 pub mod checksum;
 pub mod component;
 pub mod descriptor;
+#[cfg(feature = "std")]
+pub mod recipe;
 mod record;
 
 pub use checksum::Checksum;
