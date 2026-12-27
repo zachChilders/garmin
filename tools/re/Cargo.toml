@@ -1,0 +1,12 @@
+[package]
+name = "fr245-re"
+description = "Analysis helper for the Forerunner 245 0x0505 loader image (reads stock files from GCD_FIXTURES_DIR)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+capstone = "0.14"
+clap = { version = "4", features = ["derive"] }
+gcd = { path = "../../crates/gcd", features = ["std"] }
