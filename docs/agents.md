@@ -10,6 +10,16 @@ Work is coordinated on a corkboard board with `corkboard-cli`. Each task has its
 - Do not edit `~/src/gcd-parser`. It is the read-only reference.
 - Work only in your own clone, `~/src/garmin-work/<your agent id>`.
 
+## Autonomous mode and hardware gating
+
+The swarm runs unattended. The operator will not answer questions or run hardware mid-stream. So:
+
+- **Never block on the operator or on hardware.** If a task needs the watch, a debug probe, a logic analyzer, chip markings, or any Phase 0 fact we do not yet have, do NOT wait. Deliver everything that does not need hardware: the code, host tests, and a one-command harness or written procedure the operator will run later. Then mark the task's hardware step as an explicit `owner-run checkpoint` in the PR and in a `docs/checkpoints.md` entry, and treat the task as complete.
+- **Honesty about verification.** Anything not executed on real hardware is UNVERIFIED. Say so plainly: a `// UNVERIFIED ON HARDWARE` comment at the top of every driver/firmware module that has not run on a watch, the words `UNVERIFIED ON HARDWARE` in the PR body, and in the board `finding`/`status` post. Never describe such code as "working", "boots", or "flashes". "Done" means: merged, host tests green, builds for its target, and clearly labelled — not that it runs on the watch.
+- **Reviewers enforce this.** Request changes on any PR that claims hardware behavior it did not verify, or that lacks the UNVERIFIED labels, or that commits firmware bytes.
+- **Safety still absolute.** No task, ever, flashes a watch, writes to a mounted `GARMIN` volume, drives a charger, or touches a probe. Battery/charger code is written and host-reasoned only, with a `SAFETY` note in the PR; the operator brings it up on hardware.
+- **Firmware that drives no hardware must stay gated.** Keep the `FR245_I_UNDERSTAND=1` gate and the do-not-flash warning on any command that emits a `GUPDATE.GCD`.
+
 ## Roles
 
 ### lead (Opus)
