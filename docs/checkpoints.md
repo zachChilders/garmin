@@ -29,4 +29,6 @@ them in one pass later. Agents never execute these.
 
 | C-P3-6 | 3 | Before any USB test: (a) confirm the `GARMIN/GUPDATE.GCD` install path on the spare watch (Phase 0 step 2) and what the stock updater does with a file there; (b) report whether the loader scans for a staged file at boot, reads a flag, or needs a reset into a specific entry. Do not enable the `usb-msc` feature on a flashed image until (a) and (b) are answered and the storage layout is mapped (C-P2-6). Confirms or corrects `docs/design/usb-msc.md`. Not run by agents. | P3-6 (UNVERIFIED ON HARDWARE) |
 
+| C-P4-5 | 4 | On the spare watch with the display connected (after C-P3-1 and C-P2-5b): (a) identify the panel (size, pixel format, interface) from its part marking or datasheet and report whether it is 240x240, one bit per pixel, with a Sharp-style line-update command; (b) if an SPI path responds, send one clear command and one line update of a known pattern, and report what the panel shows. **SAFETY:** Sharp memory LCDs must have VCOM toggled on every update; a static VCOM can damage the panel. Do not send any update that leaves VCOM static. Confirms or corrects the assumed geometry, format and command bytes in `crates/display` and `docs/re/display.md`. Not run by agents. | P4-5 (UNVERIFIED ON HARDWARE) |
+
 Tasks append rows here as they add checkpoints.
