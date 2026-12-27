@@ -1,0 +1,9 @@
+[package]
+name = "sensorhub-proto"
+description = "Host to sensor-hub frame codec. UNVERIFIED ON HARDWARE; every field is inferred (no_std, host-tested)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
