@@ -7,7 +7,7 @@ A `no_std` Cortex-M firmware skeleton for the Forerunner 245 main image. It sets
 ## Target and layout
 
 - Target: `thumbv7em-none-eabihf` (Cortex-M4F, see `docs/re/cpu-target.md`).
-- Flash: base `0x00003000` (C1, #43), length `0x4d8000 - 0x3000`, so the end stays at `0x4d8000` (`memory.x`). The stock `0x02bd` region is 0x4d8000 bytes. The base comes from `docs/re/02bd-header.md`.
+- Flash: base `0x00003000` (C1, #43), length `0x4d8000` (`memory.x`). That is the stock `0x02bd` region's size, so the image ends at `0x4db000`. The base comes from `docs/re/02bd-header.md`.
 - RAM: ends at `0x2001b330`, the stock initial stack pointer. Its start (`0x20000000`) is an assumption.
 
 ## No flash configuration field in this image
@@ -61,4 +61,4 @@ Host tests: `cargo test -p fw --features clocks`.
 
 ## Check
 
-The reset vector must point inside the image. Address 4 of the vector table holds the reset handler, and it must fall between `0x3000` and `0x4d8000`.
+The reset vector must point inside the image. Address 4 of the vector table holds the reset handler, and it must fall between `0x3000` and `0x4db000`.

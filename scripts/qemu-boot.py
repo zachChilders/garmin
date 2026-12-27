@@ -29,7 +29,7 @@ from pathlib import Path
 TIMEOUT_S = 20
 # The 0x02bd image base (C1). Keep in step with crates/fw/memory.x and xtask.
 IMAGE_BASE = 0x3000
-IMAGE_END = 0x4D8000
+IMAGE_END = 0x4DB000  # 0x3000 + the stock 0x4d8000-byte region
 HEARTBEATS = 3
 
 

@@ -44,6 +44,16 @@ fn ram_window_ends_at_the_stock_stack_pointer() {
     );
 }
 
+/// The 0x02bd image is linked at 0x3000 (C1, #43). The ORIGIN must say so.
+#[test]
+fn flash_origin_is_the_0x02bd_base() {
+    let (origin, _) = region(&memory_x(), "FLASH");
+    assert_eq!(
+        origin, 0x3000,
+        "memory.x FLASH ORIGIN must be the 0x02bd base"
+    );
+}
+
 #[test]
 fn flash_length_matches_the_stock_main_region() {
     let Some(dir) = std::env::var_os("GCD_FIXTURES_DIR") else {
