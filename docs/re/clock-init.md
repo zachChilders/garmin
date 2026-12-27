@@ -24,6 +24,21 @@ UNVERIFIED ON HARDWARE. Nothing was run on a watch.
 - `reach` from `0x31f1` covers 95 instructions, 4 function entries and 3 direct calls,
   with no clock or power register access.
 
+## Load base is suspect
+
+`docs/re/02bd-header.md` (R2) concluded load base `0x00000000`. That conclusion rests on
+the vector table: 58 Thumb entries inside the image. Two things weaken it:
+
+- All base-0 vector targets miss function entries. Entries 2 to 6, 11, 12 and 15 sit on a
+  12-byte stride (`0xa0a0`, `0xa0ac`, `0xa0c4`, `0xa0d0`, `0xa0dc`), and each is a small
+  `ldr`/`bl` stub or an epilogue, not a function prologue. Reviewer-opus noted the same.
+- The reset vector `0x31f1` lands mid-function (section 1).
+
+So R2's base-0 result is unconfirmed. Nothing else in this note depends on it being right,
+but anything built for the watch does. Owner checkpoint `C-P2-5b` confirms the base and the
+vector table over SWD before any image built by `crates/fw` or the xtask build-update is
+flashed.
+
 ## 2. Stores to clock, oscillator and power blocks (unordered)
 
 Source: `tools/re --region 0x02bd --base 0 stores` (register values tracked along a
