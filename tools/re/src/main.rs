@@ -22,6 +22,7 @@ use capstone::prelude::*;
 use clap::{Parser, Subcommand};
 use gcd::descriptor;
 
+mod cfg;
 mod flow;
 mod isa;
 
@@ -73,6 +74,13 @@ enum Command {
     /// Print indirect branches (bx/blx on a register), with the instruction
     /// that last set the register.
     Branches,
+    /// Trace reachable code from the entries (default: the reset vector), and
+    /// print unresolved indirect branches, loop candidates and literal constants.
+    Reach {
+        /// Extra entry addresses, in hex. The reset vector is used when none are given.
+        #[arg(long = "entry", value_parser = parse_hex)]
+        entries: Vec<u32>,
+    },
     /// Count instruction-set extensions and FPU precision, to pick the Cortex-M target.
     Isa,
 }
@@ -385,6 +393,16 @@ fn run(cli: &Cli, fixtures: &Path) -> Result<(), String> {
         Command::Strings { min, loose } => cmd_strings(&image, *min, *loose),
         Command::Stores => flow::cmd_stores(&image)?,
         Command::Branches => flow::cmd_branches(&image)?,
+        Command::Reach { entries } => {
+            let mut starts = entries.clone();
+            if starts.is_empty() {
+                let reset = image
+                    .word(image.base.wrapping_add(4))
+                    .ok_or("no reset vector in the region")?;
+                starts.push(reset);
+            }
+            cfg::cmd_reach(&image, &starts)?;
+        }
         Command::Isa => {
             let insns = disassemble(&image)?;
             let undecoded = (image.bytes.len() - insns.iter().map(|i| i.size).sum::<usize>()) / 2;
