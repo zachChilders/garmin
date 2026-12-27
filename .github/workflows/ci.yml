@@ -23,6 +23,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Test the fw clocks helpers (UNVERIFIED ON HARDWARE)
+        run: cargo test -p fw --features clocks
 
   firmware:
     runs-on: ubuntu-latest
@@ -34,6 +36,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build the firmware skeleton
         run: cargo build -p fw --release --target thumbv7em-none-eabihf
+      - name: Build the bring-up binary with logging (UNVERIFIED ON HARDWARE)
+        run: cargo build -p fw --release --target thumbv7em-none-eabihf --features logging --bin fw-bringup
 
   pac:
     runs-on: ubuntu-latest

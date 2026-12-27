@@ -17,6 +17,7 @@ mod usb_msc;
 
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 mod firmware {
+    #[cfg(not(feature = "logging"))]
     use core::panic::PanicInfo;
 
     use cortex_m::asm;
@@ -51,6 +52,13 @@ mod firmware {
         }
     }
 
+    // With `logging`, panic-probe provides the panic handler (it reports over RTT).
+    #[cfg(feature = "logging")]
+    use defmt_rtt as _;
+    #[cfg(feature = "logging")]
+    use panic_probe as _;
+
+    #[cfg(not(feature = "logging"))]
     #[panic_handler]
     fn panic(_info: &PanicInfo) -> ! {
         loop {

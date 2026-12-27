@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/fit", "crates/fr245-pac", "crates/fw", "crates/gcd", "crates/gcd-cli", "crates/gps", "crates/input", "crates/sensorhub-proto", "crates/usb-msc", "crates/display", "xtask", "tools/re"]
+members = ["crates/antble-proto", "crates/display", "crates/fit", "crates/fr245-pac", "crates/fw", "crates/gcd", "crates/gcd-cli", "crates/gps", "crates/input", "crates/sensorhub-proto", "crates/usb-msc", "xtask", "tools/re"]
 # The fuzz crate needs nightly and libFuzzer; it is built with `cargo fuzz`.
 exclude = ["fuzz"]
 

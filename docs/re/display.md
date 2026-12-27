@@ -11,7 +11,6 @@ Searched in the stock main image (region `0x02bd`, copy from the R2 dump). Offse
 |---|---|---|
 | `Backlight`, `Current backlight brightness`, `backlight_workq_item`, `wbl_backlight.c` | `0x2cef94`, `0x3fe0a4`, `0x3f9d3c`, `0x3fa4ff` | A backlight manager exists. Brightness is a percentage |
 | `Display Mode`, `Display Connected`, `Extended Display`, `Edge display battery is low.` | `0x443eb4`, `0x4450e8`, `0x441b6c`, `0x43f134` | Display modes and a connected display device. The display in these strings may be the phone or an external device, not the watch panel |
-| `2FMIPHO` | `0x2cc9e4` | A short token. It may hint at a memory-in-pixel (MIP) panel, but this is not established |
 | `display` | `0x3bd058` | Generic |
 
 No resolution, pixel-format or panel-command string was found. No `240` size constant was checked
@@ -21,7 +20,7 @@ against a display register in this pass.
 
 - **Geometry: 240 x 240.** From the task hint. Not from the RE notes.
 - **Pixel format: 1 bit per pixel, MSB first, rows padded to whole bytes.** Assumed for a
-  memory-in-pixel panel. The `2FMIPHO` token is weak evidence.
+  memory-in-pixel panel. No firmware string supports this.
 - **Command format: Sharp-style line update.** A command byte (`0x80`), then per line a 1-based
   line address, the line's bytes and a zero trailer, then a zero trailer. Clear is `0x20 0x00`.
   Both command bytes are assumed values from the Sharp memory LCD family, not from this firmware.

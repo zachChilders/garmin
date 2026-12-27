@@ -21,4 +21,8 @@ fn main() {
     println!("cargo:rustc-link-search={}", out.display());
     println!("cargo:rustc-link-arg-bins=-Tlink.x");
     println!("cargo:rustc-link-arg-bins=--nmagic");
+    if env::var_os("CARGO_FEATURE_LOGGING").is_some() {
+        // defmt's linker script places the log sections.
+        println!("cargo:rustc-link-arg-bins=-Tdefmt.x");
+    }
 }
