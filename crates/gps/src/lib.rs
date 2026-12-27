@@ -311,7 +311,9 @@ fn angle(
     let total = decimal(value, 4).ok_or(Error::BadField(value_index))?;
     let degrees = total / 1_000_000;
     let minutes_e4 = total % 1_000_000;
-    if degrees > max_deg {
+    // Minutes must be below 60 (600000 in 1e-4 units). Past the maximum
+    // degree, only exactly the maximum with zero minutes is allowed.
+    if minutes_e4 >= 600_000 || degrees > max_deg || (degrees == max_deg && minutes_e4 != 0) {
         return Err(Error::BadField(value_index));
     }
     let micro = degrees * 1_000_000 + minutes_e4 * 100 / 60;
@@ -527,6 +529,25 @@ mod tests {
     fn latitude_out_of_range_is_rejected() {
         let s = sentence("GPGGA,123519,9100.000,N,01131.000,E,1,08,0.9,545.4,M,,,");
         assert_eq!(parse(&s), Err(Error::BadField(1)));
+    }
+
+    #[test]
+    fn past_the_maximum_degree_is_rejected_but_the_maximum_is_not() {
+        // 90 degrees 30 minutes is past the pole; exactly 90 degrees is allowed.
+        let past = sentence("GPGGA,123519,9030.000,N,01131.000,E,1,08,0.9,545.4,M,,,");
+        assert_eq!(parse(&past), Err(Error::BadField(1)));
+        let at = sentence("GPGGA,123519,9000.000,N,01131.000,E,1,08,0.9,545.4,M,,,");
+        assert!(parse(&at).is_ok());
+        let lon_past = sentence("GPGGA,123519,4807.038,N,18030.000,E,1,08,0.9,545.4,M,,,");
+        assert_eq!(parse(&lon_past), Err(Error::BadField(3)));
+    }
+
+    #[test]
+    fn minutes_of_sixty_or_more_are_rejected() {
+        let s = sentence("GPGGA,123519,4870.000,N,01131.000,E,1,08,0.9,545.4,M,,,");
+        assert_eq!(parse(&s), Err(Error::BadField(1)));
+        let s = sentence("GPGGA,123519,4807.038,N,01160.000,E,1,08,0.9,545.4,M,,,");
+        assert_eq!(parse(&s), Err(Error::BadField(3)));
     }
 
     #[test]
