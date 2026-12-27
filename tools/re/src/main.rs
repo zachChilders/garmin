@@ -7,6 +7,8 @@
 //! - `pools`: literal-pool values grouped by memory range, with the addresses
 //!   of the instructions that load each value (cross-references).
 //! - `strings`: printable strings with their addresses.
+//! - `stores`: stores to VTOR or a flash-controller block (see `flow`).
+//! - `branches`: indirect branches and the instruction that set their register.
 //!
 //! Output is addresses, counts and short text. It never prints raw firmware
 //! bytes. Strings can still come from firmware, so do not commit the output.
@@ -18,6 +20,8 @@ use std::process::ExitCode;
 use capstone::prelude::*;
 use clap::{Parser, Subcommand};
 use gcd::descriptor;
+
+mod flow;
 
 /// Stock file that holds the regions this tool reads.
 const FIXTURE: &str = "Forerunner245_1370.gcd";
@@ -61,6 +65,12 @@ enum Command {
         #[arg(long)]
         loose: bool,
     },
+    /// Print stores whose effective address is VTOR or a flash-controller block.
+    /// Register values are tracked along a linear sweep, so hits are candidates.
+    Stores,
+    /// Print indirect branches (bx/blx on a register), with the instruction
+    /// that last set the register.
+    Branches,
 }
 
 /// Parses a hex number, with or without a `0x` prefix.
@@ -366,6 +376,8 @@ fn run(cli: &Cli, fixtures: &Path) -> Result<(), String> {
         Command::Vectors { count } => cmd_vectors(&image, *count),
         Command::Pools { cap, sites } => cmd_pools(&image, *cap, *sites)?,
         Command::Strings { min, loose } => cmd_strings(&image, *min, *loose),
+        Command::Stores => flow::cmd_stores(&image)?,
+        Command::Branches => flow::cmd_branches(&image)?,
     }
     Ok(())
 }
