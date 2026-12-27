@@ -17,6 +17,18 @@
   <description>Draft register map for the Forerunner 245 main MCU, from static analysis. UNVERIFIED ON HARDWARE.</description>
   <addressUnitBits>8</addressUnitBits>
   <width>32</width>
+  <!-- CPU: Cortex-M4 with single-precision FPU (F0 decision in docs/re/cpu-target.md).
+       nvicPrioBits is an assumption (4, a common Kinetis K value), not established for this chip.
+       mpuPresent is not established. UNVERIFIED ON HARDWARE. -->
+  <cpu>
+    <name>CM4</name>
+    <revision>r0p1</revision>
+    <endian>little</endian>
+    <mpuPresent>false</mpuPresent>
+    <fpuPresent>true</fpuPresent>
+    <nvicPrioBits>4</nvicPrioBits>
+    <vendorSystickConfig>false</vendorSystickConfig>
+  </cpu>
   <peripherals>
 
     <peripheral>
@@ -96,12 +108,14 @@
 
     <peripheral>
       <name>SIM_SCGC</name>
-      <description>Register block at 0x40048000 (clock-gating registers in the Kinetis SIM hypothesis). Offsets are from the absolute addresses seen. UNVERIFIED ON HARDWARE.</description>
+      <description>Register block at 0x40048000 (clock-gating registers in the Kinetis SIM hypothesis). Offsets are from the absolute addresses seen. Store sites from docs/re/clock-init.md. Kinetis hypothesis, unverified. UNVERIFIED ON HARDWARE.</description>
       <baseAddress>0x40048000</baseAddress>
       <registers>
-        <register><name>REG_2C</name><description>Observed at 0x4004802c.</description><addressOffset>0x2c</addressOffset><size>32</size><access>read-write</access></register>
-        <register><name>REG_3C</name><description>Observed at 0x4004803c.</description><addressOffset>0x3c</addressOffset><size>32</size><access>read-write</access></register>
-        <register><name>REG_40</name><description>Observed at 0x40048040.</description><addressOffset>0x40</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>REG_28</name><description>Observed at 0x40048028. 1 store site (clock-init.md). Kinetis hypothesis, unverified.</description><addressOffset>0x28</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>REG_2C</name><description>Observed at 0x4004802c. 3 store sites. Kinetis hypothesis, unverified.</description><addressOffset>0x2c</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>REG_3C</name><description>Observed at 0x4004803c. 4 store sites. Kinetis hypothesis, unverified.</description><addressOffset>0x3c</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>REG_40</name><description>Observed at 0x40048040. 3 store sites. Kinetis hypothesis, unverified.</description><addressOffset>0x40</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>REG_54</name><description>Observed at 0x40048054. 1 store site. Kinetis hypothesis, unverified.</description><addressOffset>0x54</addressOffset><size>32</size><access>read-write</access></register>
       </registers>
     </peripheral>
 
@@ -263,6 +277,51 @@
       </registers>
     </peripheral>
 
+    <!-- Clock, power and flash blocks added in review (P2-4). Counts are store sites in docs/re/clock-init.md
+         or loader accesses in docs/re/peripherals.md. All names are Kinetis hypotheses, unverified. -->
+    <peripheral>
+      <name>FTFE</name>
+      <description>Flash memory controller (Kinetis FTFE hypothesis). Observed in the loader (0x0505) only: byte loads and stores at 0x40020000, 32-bit stores at 0x40020004 (4 sites) and 0x40020008 (1 site). Kinetis hypothesis, unverified. UNVERIFIED ON HARDWARE.</description>
+      <baseAddress>0x40020000</baseAddress>
+      <registers>
+        <register><name>REG_00</name><description>Observed at 0x40020000. 6 loader accesses (4 loads, 2 stores), byte width. Kinetis hypothesis (FSTAT), unverified.</description><addressOffset>0x0</addressOffset><size>8</size><access>read-write</access></register>
+        <register><name>REG_04</name><description>Observed at 0x40020004. 4 store sites in the loader, 32-bit. Kinetis hypothesis (FCCOB), unverified.</description><addressOffset>0x4</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>REG_08</name><description>Observed at 0x40020008. 1 store site in the loader, 32-bit. Kinetis hypothesis (FCCOB), unverified.</description><addressOffset>0x8</addressOffset><size>32</size><access>read-write</access></register>
+        <register><name>REG_28</name><description>Observed at 0x40020028. Byte loads in the loader. Kinetis hypothesis, unverified.</description><addressOffset>0x28</addressOffset><size>8</size><access>read-write</access></register>
+        <register><name>REG_2B</name><description>Observed at 0x4002002b. Byte loads in the loader. Kinetis hypothesis, unverified.</description><addressOffset>0x2b</addressOffset><size>8</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+
+    <peripheral>
+      <name>SMC</name>
+      <description>Power mode control (Kinetis SMC hypothesis). 7 store sites in docs/re/clock-init.md (0x4007e000: 1, 0x4007e001: 3, 0x4007e002: 3). Kinetis hypothesis, unverified. UNVERIFIED ON HARDWARE.</description>
+      <baseAddress>0x4007E000</baseAddress>
+      <registers>
+        <register><name>REG_00</name><description>1 store site. Byte width. Kinetis hypothesis, unverified.</description><addressOffset>0x0</addressOffset><size>8</size><access>read-write</access></register>
+        <register><name>REG_01</name><description>3 store sites. Byte width. Kinetis hypothesis, unverified.</description><addressOffset>0x1</addressOffset><size>8</size><access>read-write</access></register>
+        <register><name>REG_02</name><description>3 store sites. Byte width. Kinetis hypothesis, unverified.</description><addressOffset>0x2</addressOffset><size>8</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+
+    <peripheral>
+      <name>PMC</name>
+      <description>Power management controller (Kinetis PMC hypothesis). 1 store site in docs/re/clock-init.md (0x4007d002). Kinetis hypothesis, unverified. UNVERIFIED ON HARDWARE.</description>
+      <baseAddress>0x4007D000</baseAddress>
+      <registers>
+        <register><name>REG_02</name><description>1 store site. Byte width. Kinetis hypothesis, unverified.</description><addressOffset>0x2</addressOffset><size>8</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+
+    <peripheral>
+      <name>OSC</name>
+      <description>Crystal oscillator (Kinetis OSC hypothesis). 4 store sites in docs/re/clock-init.md (0x40065000: 3, 0x40065002: 1). Kinetis hypothesis, unverified. UNVERIFIED ON HARDWARE.</description>
+      <baseAddress>0x40065000</baseAddress>
+      <registers>
+        <register><name>REG_00</name><description>3 store sites. Byte width. Kinetis hypothesis, unverified.</description><addressOffset>0x0</addressOffset><size>8</size><access>read-write</access></register>
+        <register><name>REG_02</name><description>1 store site. Byte width. Kinetis hypothesis, unverified.</description><addressOffset>0x2</addressOffset><size>8</size><access>read-write</access></register>
+      </registers>
+    </peripheral>
+
     <!-- Architectural ARMv7-M system blocks. Offsets and names follow the ARMv7-M reference. -->
     <peripheral>
       <name>SYSTICK</name>
@@ -286,6 +345,7 @@
         <register><name>ISPR0</name><description>Interrupt set-pending 0.</description><addressOffset>0x100</addressOffset><size>32</size><access>read-write</access></register>
         <register><name>ICPR0</name><description>Interrupt clear-pending 0.</description><addressOffset>0x180</addressOffset><size>32</size><access>read-write</access></register>
         <register><name>IABR0</name><description>Interrupt active bit 0.</description><addressOffset>0x200</addressOffset><size>32</size><access>read-only</access></register>
+        <register><name>IPR0</name><description>Interrupt priority, first word (four 8-bit priorities). Only the top nvicPrioBits of each byte are implemented (see cpu element).</description><addressOffset>0x300</addressOffset><size>32</size><access>read-write</access></register>
       </registers>
     </peripheral>
 

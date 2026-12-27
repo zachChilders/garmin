@@ -10,6 +10,11 @@ const SVD: &str = include_str!("../../../svd/fr245-main.svd");
 fn draft_svd_parses() {
     let device = svd_parser::parse(SVD).expect("svd/fr245-main.svd parses");
     assert_eq!(device.name, "FR245_MAIN");
+    assert!(device.cpu.is_some(), "the cpu element must parse");
+    assert!(
+        device.peripherals.iter().any(|p| p.name == "FTFE"),
+        "FTFE must be present"
+    );
     assert!(
         device.peripherals.len() >= 15,
         "expected the P2-3 candidates plus SCB, NVIC and SysTick, got {}",
