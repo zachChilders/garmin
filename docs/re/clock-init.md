@@ -13,10 +13,14 @@ UNVERIFIED ON HARDWARE. Nothing was run on a watch.
   reset vector is not `0x31f1`, or the base is not `0x00000000`. The base comes from
   the vector-table scoring in `docs/re/02bd-header.md`. That scoring is weak evidence
   on its own, because it counts Thumb-looking words, and small values are common.
-- Which is more likely: the reset vector assumption. The base scoring counted 58 Thumb
-  entries inside the image, which fits base 0, but it does not show the reset entry is
-  correct. Test the reset vector first, for example by reading the stock vector table on
-  hardware (owner checkpoint C-P2-5).
+- The other vector entries do not land on function entries either. Entries 2 to 6, 11,
+  12 and 15 point at a regular 12-byte stride (`0xa0a0`, `0xa0ac`, `0xa0c4`, `0xa0d0`,
+  `0xa0dc`), and each target is a small `ldr`/`bl` stub, not a function prologue. Stubs
+  like these are a common pattern, so this does not prove the base is wrong. It does
+  mean base 0 is less certain than `docs/re/02bd-header.md` concluded. Reviewer-opus
+  noted the same thing on an earlier head.
+- So two things are suspect: the reset word, and the base. Test both first, for example by
+  reading the stock vector table on hardware (owner checkpoint C-P2-5).
 - `reach` from `0x31f1` covers 95 instructions, 4 function entries and 3 direct calls,
   with no clock or power register access.
 
