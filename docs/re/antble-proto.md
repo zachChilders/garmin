@@ -16,15 +16,19 @@ Every framing constant below is marked **confirmed** (seen in the firmware) or
 | Item | Result | Status |
 |---|---|---|
 | WICED Bluetooth stack | `wiced_bt_avrc_ct_*` symbols, present | confirmed |
-| HCI | the string `hci` appears | confirmed (term only) |
+| HCI | the string `hci` appears, but only inside binary byte runs (not a clean term) | not confirmed (byte noise) |
 | UART link to the radio | `.../wireless-com/bluetooth/cyw/hwm_wiced_uart_remote.c` | confirmed (source path) |
 | ANT message framing | no sync byte, no message-ID table, no channel-message strings | not found |
 | ANT errors | `ANT_INVALID_POWER_CONFIG` (one string) | confirmed (name only) |
 
 The ANT/BLE image does not contain ANT message framing. So the ANT frame in
-`crates/antble-proto/src/ant.rs` comes from the public ANT message protocol. The
-host link to the CYW20719 is UART, so the HCI transport in `h4.rs` is the public
-H4 framing.
+`crates/antble-proto/src/ant.rs` comes from the public ANT message protocol.
+The radio part number CYW20719 is **operator-supplied**, from the teardown note in
+the F0 task spec ("CYW20719 is the BLE/ANT radio"). The image shows only a `cyw`
+path, so the part number is not confirmed. The UART link is confirmed only as a
+source path. The HCI transport in `h4.rs` is the public H4 framing, chosen because
+the `hwm_wiced_uart_remote.c` path suggests a UART HCI link. That choice is not
+confirmed.
 
 ## The two framings
 
@@ -72,6 +76,7 @@ reset bytes. The owner writes the result here and corrects the table above.
 ## Reproduce the evidence
 
 ```sh
+mkdir -p target/antble
 cargo run -q -p gcd-cli -- dump "$GCD_FIXTURES_DIR/Forerunner245_ANTBLE_615.gcd" target/antble/x
 grep -a -o -E "[ -~]{5,}" target/antble/x_0401_d.bin | grep -i -E "hci|uart|wiced|ANT_"
 ```
