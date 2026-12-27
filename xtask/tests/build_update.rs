@@ -32,7 +32,7 @@ fn elf32(payload: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&1u32.to_le_bytes()); // p_type: PT_LOAD
     out.extend_from_slice(&84u32.to_le_bytes()); // p_offset
     out.extend_from_slice(&0x2000_0000u32.to_le_bytes()); // p_vaddr
-    out.extend_from_slice(&0x1000u32.to_le_bytes()); // p_paddr
+    out.extend_from_slice(&0u32.to_le_bytes()); // p_paddr: the image starts at 0
     out.extend_from_slice(&len.to_le_bytes()); // p_filesz
     out.extend_from_slice(&len.to_le_bytes()); // p_memsz
     out.extend_from_slice(&5u32.to_le_bytes()); // p_flags
@@ -63,12 +63,19 @@ fn checksums_valid(bytes: &[u8]) -> bool {
     }
 }
 
+/// A scratch directory under the workspace `target/`, the only place
+/// `build-update` may write.
 fn scratch(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("xtask-build-update-{}-{name}", std::process::id()));
+    let target = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("target");
+    let dir = target
+        .join("xtask-tests")
+        .join(format!("{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    // Absolute and without `..`, as the output check requires.
+    std::fs::canonicalize(&dir).unwrap()
 }
 
 fn run(args: &[&str], gate: Option<&str>, fixtures: Option<&Path>) -> std::process::Output {
@@ -103,6 +110,10 @@ fn refuses_to_run_without_the_gate() {
     assert!(!result.status.success());
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(stderr.contains(GATE), "{stderr}");
+    assert!(
+        stderr.contains("WARNING"),
+        "warning must print before the refusal: {stderr}"
+    );
     assert!(!out.exists());
 
     let _ = std::fs::remove_dir_all(&dir);

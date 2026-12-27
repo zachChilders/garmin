@@ -11,7 +11,7 @@
 
 use std::env;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 use object::read::elf::{ElfFile, FileHeader, ProgramHeader};
@@ -113,14 +113,47 @@ fn print_warning() {
 }
 
 /// Builds `fw` for the watch target and packs it into the update file.
+///
+/// The warning prints first, so it appears even when the gate refuses.
 fn build_update(opts: Options) -> Result<PathBuf, String> {
-    check_gate(env::var(GATE_VAR).ok().as_deref())?;
     print_warning();
+    check_gate(env::var(GATE_VAR).ok().as_deref())?;
+    let out = checked_out(&opts.out_or_default())?;
     let elf = match &opts.elf {
         Some(path) => path.clone(),
         None => build_fw()?,
     };
-    pack_to(&elf, &opts.out_or_default())
+    pack_to(&elf, &out)
+}
+
+/// The workspace root with `..` removed, so paths compare lexically.
+fn canonical_root() -> PathBuf {
+    fs::canonicalize(workspace_root()).unwrap_or_else(|_| workspace_root())
+}
+
+/// Checks that an output path is inside `target/`, the only place this tool
+/// may write. Relative paths are taken from the workspace root. Symlinks in
+/// the path are not resolved, so a symlink under `target/` could still point
+/// elsewhere.
+fn checked_out(out: &Path) -> Result<PathBuf, String> {
+    let root = canonical_root();
+    let target = root.join("target");
+    let path = if out.is_absolute() {
+        out.to_path_buf()
+    } else {
+        root.join(out)
+    };
+    if path.components().any(|c| matches!(c, Component::ParentDir)) {
+        return Err(format!("output {} must not contain `..`", path.display()));
+    }
+    if path == target || !path.starts_with(&target) {
+        return Err(format!(
+            "output must be inside {} (got {})",
+            target.display(),
+            path.display()
+        ));
+    }
+    Ok(path)
 }
 
 /// Runs `cargo build -p fw --release --target <FW_TARGET>` and returns the ELF.
@@ -143,6 +176,7 @@ fn build_fw() -> Result<PathBuf, String> {
 
 /// Packs the ELF at `elf` into a GCD at `out` and returns `out`.
 fn pack_to(elf: &Path, out: &Path) -> Result<PathBuf, String> {
+    let out = checked_out(out)?;
     let fixtures = env::var_os("GCD_FIXTURES_DIR").ok_or("GCD_FIXTURES_DIR is not set")?;
     let template_path = PathBuf::from(fixtures).join(TEMPLATE_NAME);
     let template_bytes =
@@ -159,8 +193,8 @@ fn pack_to(elf: &Path, out: &Path) -> Result<PathBuf, String> {
     if let Some(dir) = out.parent() {
         fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     }
-    fs::write(out, packed.to_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
-    Ok(out.to_path_buf())
+    fs::write(&out, packed.to_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(out)
 }
 
 /// The workspace root: the parent of the `xtask` crate.
@@ -170,7 +204,7 @@ fn workspace_root() -> PathBuf {
 
 /// `target/GUPDATE.GCD` under the workspace root.
 fn default_out() -> PathBuf {
-    workspace_root().join("target").join("GUPDATE.GCD")
+    canonical_root().join("target").join("GUPDATE.GCD")
 }
 
 /// Flattens the loadable segments of an ELF file into a raw image, as
@@ -191,6 +225,11 @@ fn flatten(data: &[u8]) -> Result<Vec<u8>, String> {
         .map(|(addr, _)| *addr)
         .min()
         .ok_or("the ELF file has no loadable segments")?;
+    if base != 0 {
+        return Err(format!(
+            "the lowest load address is 0x{base:x}, but the 0x02bd region is linked at 0x0; refusing"
+        ));
+    }
     let end = parts
         .iter()
         .map(|(addr, bytes)| addr + bytes.len() as u64)
@@ -274,14 +313,27 @@ mod tests {
 
     #[test]
     fn segments_go_to_their_load_addresses_with_zero_gaps() {
-        let elf = elf32(&[(0x1000, &[1, 2]), (0x1004, &[3])]);
+        let elf = elf32(&[(0, &[1, 2]), (4, &[3])]);
         assert_eq!(flatten(&elf).unwrap(), [1, 2, 0, 0, 3]);
     }
 
     #[test]
-    fn image_starts_at_the_lowest_load_address() {
+    fn a_lowest_load_address_other_than_zero_is_refused() {
         let elf = elf32(&[(0x0800_0000, &[9, 8, 7])]);
-        assert_eq!(flatten(&elf).unwrap(), [9, 8, 7]);
+        let err = flatten(&elf).unwrap_err();
+        assert!(err.contains("0x8000000"), "{err}");
+    }
+
+    #[test]
+    fn outputs_must_stay_inside_target() {
+        assert!(checked_out(Path::new("target/x.gcd")).is_ok());
+        assert!(checked_out(Path::new("target/sub/x.gcd")).is_ok());
+        assert!(checked_out(Path::new("x.gcd")).is_err());
+        assert!(checked_out(Path::new("target/../x.gcd")).is_err());
+        assert!(checked_out(Path::new("/tmp/x.gcd")).is_err());
+        assert!(checked_out(Path::new("target")).is_err());
+        let inside = canonical_root().join("target").join("ok.gcd");
+        assert!(checked_out(&inside).is_ok());
     }
 
     #[test]
