@@ -1,0 +1,9 @@
+[package]
+name = "fs"
+description = "FAT volume layer over a block device (no_std + alloc). Host-tested; UNVERIFIED ON HARDWARE"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
