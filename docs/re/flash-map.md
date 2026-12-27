@@ -6,7 +6,7 @@ suspect (C-P2-5b), so every flash address below depends on it.
 
 ## Evidence used
 
-- `crates/fw/memory.x`: FLASH `0x00000000`, length `0x004d8000`; RAM `0x20000000`, length
+- `crates/fw/memory.x`: FLASH origin `0x00003000` (C1), length `0x004d8000` (the stock region, so the image ends at `0x004db000`); RAM `0x20000000`, length
   `0x0001b330`. These are assumptions, not measurements.
 - `docs/re/02bd-header.md` and `docs/re/clock-init.md`: the main image's base `0x00000000` is
   unconfirmed. Its vector targets do not land on function entries.
@@ -25,7 +25,7 @@ suspect (C-P2-5b), so every flash address below depends on it.
 
 | Region | Address | Size | Evidence | Confidence | Do not erase |
 |---|---|---|---|---|---|
-| Main image (stock `0x02bd`) | `0x00000000` | `0x004d8000` | `memory.x`, GCD `binary_len` | Low: base unconfirmed | Yes. Any sector holding it, until C-P2-5b confirms the base |
+| Main image (stock `0x02bd`) | `0x00003000` | `0x004d8000` | `memory.x`, GCD `binary_len` | Medium: base `0x3000` from C1 string-pointer evidence, not yet confirmed on hardware (C-P2-5b) | Yes. Any sector holding it, until C-P2-5b confirms the base |
 | Main image as stored in the GCD | (not a device address) | `0x004d8000` | GCD descriptor | High (container) | n/a |
 | Loader image (stock `0x0505`) | `0x1ffc0000` | `0x9100` | `0505` doc; linked here | Medium: runs from a RAM-alias range | Yes. Its flash copy, if any, is not located |
 | Loader stack | SP `0x1ffeb080` | n/a | loader vector word 0 | Medium | n/a |

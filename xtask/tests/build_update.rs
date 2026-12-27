@@ -10,7 +10,8 @@ use gcd::{parse, Checksum, SIGNATURE};
 
 const GATE: &str = "FR245_I_UNDERSTAND";
 
-/// A little-endian ELF32 with one PT_LOAD of `payload` at physical `0x1000`.
+/// A little-endian ELF32 with one PT_LOAD of `payload` at physical `0x3000`, the
+/// 0x02bd image base (C1).
 fn elf32(payload: &[u8]) -> Vec<u8> {
     let mut out = Vec::new();
     out.extend_from_slice(&[0x7f, b'E', b'L', b'F', 1, 1, 1, 0]);
@@ -32,7 +33,7 @@ fn elf32(payload: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&1u32.to_le_bytes()); // p_type: PT_LOAD
     out.extend_from_slice(&84u32.to_le_bytes()); // p_offset
     out.extend_from_slice(&0x2000_0000u32.to_le_bytes()); // p_vaddr
-    out.extend_from_slice(&0u32.to_le_bytes()); // p_paddr: the image starts at 0
+    out.extend_from_slice(&0x3000u32.to_le_bytes()); // p_paddr: the image base, 0x3000
     out.extend_from_slice(&len.to_le_bytes()); // p_filesz
     out.extend_from_slice(&len.to_le_bytes()); // p_memsz
     out.extend_from_slice(&5u32.to_le_bytes()); // p_flags
@@ -126,9 +127,7 @@ fn packs_the_firmware_into_a_valid_update() {
         return;
     };
     let dir = scratch("pack");
-    let mut payload: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
-    // The firmware places an unsecured FSEC (0xFE) at 0x40C, as the FCF guard requires.
-    payload[0x40C] = 0xFE;
+    let payload: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
     let elf = dir.join("fw.elf");
     std::fs::write(&elf, elf32(&payload)).unwrap();
     let out = dir.join("GUPDATE.GCD");
@@ -147,6 +146,10 @@ fn packs_the_firmware_into_a_valid_update() {
     assert!(result.status.success(), "{stderr}");
     assert!(stderr.contains("WARNING"), "{stderr}");
     assert!(stderr.contains("must NOT be flashed"), "{stderr}");
+    assert!(
+        !stderr.contains("FCF:"),
+        "the app image is not FCF-checked: {stderr}"
+    );
 
     let bytes = std::fs::read(&out).unwrap();
     assert!(checksums_valid(&bytes));
@@ -163,15 +166,19 @@ fn packs_the_firmware_into_a_valid_update() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The app image starts at 0x3000, so its byte at image offset 0x40C is physical
+/// 0x340C, which is code. It must not be treated as FSEC. An FSEC-looking value
+/// there (0xFC would secure the chip) must still pack, because the FCF is not in
+/// this image.
 #[test]
-fn refuses_an_image_that_would_secure_the_chip_and_writes_nothing() {
+fn an_app_image_is_not_fcf_checked() {
     let Some(fixtures) = std::env::var_os("GCD_FIXTURES_DIR").map(PathBuf::from) else {
         eprintln!("skipped: GCD_FIXTURES_DIR is unset");
         return;
     };
-    let dir = scratch("fcf-refuse");
+    let dir = scratch("app-not-fcf");
     let mut payload: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
-    payload[0x40C] = 0xFC; // SEC = 0b00: secures the device
+    payload[0x40C] = 0xFC;
     let elf = dir.join("fw.elf");
     std::fs::write(&elf, elf32(&payload)).unwrap();
     let out = dir.join("GUPDATE.GCD");
@@ -187,22 +194,18 @@ fn refuses_an_image_that_would_secure_the_chip_and_writes_nothing() {
         Some(&fixtures),
     );
     let stderr = String::from_utf8_lossy(&result.stderr);
-    assert!(!result.status.success(), "{stderr}");
-    assert!(stderr.contains("refusing"), "{stderr}");
-    assert!(
-        !out.exists(),
-        "nothing may be written when the FCF check refuses"
-    );
+    assert!(result.status.success(), "{stderr}");
+    assert!(!stderr.contains("refusing"), "{stderr}");
+    assert!(out.exists());
 
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The real `fw` ELF must be accepted, and its image must carry the unsecured
-/// FCF: the guard prints its backdoor warning only when FSEC is in the image.
-/// Uses the `fw` ELF that `cargo build -p fw --release --target
+/// The real `fw` ELF must be accepted. It carries no FCF, so the guard prints
+/// nothing about FSEC. Uses the `fw` ELF that `cargo build -p fw --release --target
 /// thumbv7em-none-eabihf` leaves in `target/`. Skips if that file is absent.
 #[test]
-fn the_fw_image_is_accepted_with_an_unsecured_fcf() {
+fn the_fw_image_is_accepted_without_an_fcf() {
     let Some(fixtures) = std::env::var_os("GCD_FIXTURES_DIR").map(PathBuf::from) else {
         eprintln!("skipped: GCD_FIXTURES_DIR is unset");
         return;
@@ -228,7 +231,7 @@ fn the_fw_image_is_accepted_with_an_unsecured_fcf() {
     );
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(result.status.success(), "{stderr}");
-    assert!(stderr.contains("FCF: backdoor key is off"), "{stderr}");
+    assert!(!stderr.contains("FCF:"), "{stderr}");
 
     let _ = std::fs::remove_dir_all(&dir);
 }

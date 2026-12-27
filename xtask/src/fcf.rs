@@ -6,8 +6,13 @@
 //! tool agree. The FSEC bit meanings are not checked against a datasheet.
 //!
 //! SAFETY: writing an FSEC that secures the chip with mass erase disabled
-//! locks out SWD permanently. `build-update` must refuse such an image before
-//! anything is written.
+//! locks out SWD permanently. Any write that covers physical `0x40C` must be
+//! checked before anything is written.
+//!
+//! Scope (C2): the 0x02bd app image is linked at `0x3000` and never covers
+//! `0x400`, so `build-update` gets `NotCovered` for it and refuses nothing. The
+//! FCF belongs to the bootloader, in the first `0x3000` bytes, which the app
+//! update does not replace. This check is for a bootloader image that covers it.
 
 /// First byte of the flash configuration field.
 pub const FCF_START: u32 = 0x400;
