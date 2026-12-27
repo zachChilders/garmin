@@ -45,26 +45,29 @@ pub struct Local {
 
 /// Splits a Unix-seconds count, shifted by `offset_s`, into local date, time and weekday.
 ///
-/// Works for any `i64` the caller gives; negative results are handled with
-/// Euclidean division, so instants before 1970 are correct too.
-pub fn split(unix_s: i64, offset_s: i32) -> Local {
-    let local = unix_s + i64::from(offset_s);
+/// Any `i64` is accepted. Instants before 1970 are correct (Euclidean division). The
+/// shift saturates rather than overflowing. Returns `None` when the year does not fit
+/// in `i32`, which only happens for values far outside any real clock.
+pub fn split(unix_s: i64, offset_s: i32) -> Option<Local> {
+    let local = unix_s.saturating_add(i64::from(offset_s));
     let days = local.div_euclid(SECS_PER_DAY);
     let secs = local.rem_euclid(SECS_PER_DAY);
+    let date = civil_from_days(days)?;
     let time = TimeOfDay {
         hour: (secs / 3600) as u8,
         minute: ((secs % 3600) / 60) as u8,
         second: (secs % 60) as u8,
     };
-    Local {
-        date: civil_from_days(days),
+    Some(Local {
+        date,
         time,
         weekday: weekday_from_days(days),
-    }
+    })
 }
 
 /// Date for a day count from 1970-01-01. Howard Hinnant's `civil_from_days`.
-pub fn civil_from_days(days: i64) -> Date {
+/// Returns `None` if the year does not fit in `i32`.
+pub fn civil_from_days(days: i64) -> Option<Date> {
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -74,11 +77,12 @@ pub fn civil_from_days(days: i64) -> Date {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    Date {
-        year: year as i32,
+    // The year is checked while it is still 64-bit, so nothing is truncated.
+    Some(Date {
+        year: i32::try_from(year).ok()?,
         month: month as u8,
         day: day as u8,
-    }
+    })
 }
 
 /// Weekday for a day count from 1970-01-01, which was a Thursday.
@@ -105,7 +109,7 @@ mod tests {
     // Expected values from Python's datetime (UTC), not from this module.
     #[test]
     fn epoch_is_a_thursday() {
-        let l = split(0, 0);
+        let l = split(0, 0).unwrap();
         assert_eq!(l.date, date(1970, 1, 1));
         assert_eq!(l.weekday, Weekday::Thursday);
         assert_eq!(
@@ -120,22 +124,22 @@ mod tests {
 
     #[test]
     fn leap_day_2000() {
-        let l = split(951_782_400, 0);
+        let l = split(951_782_400, 0).unwrap();
         assert_eq!(l.date, date(2000, 2, 29));
         assert_eq!(l.weekday, Weekday::Tuesday);
-        assert_eq!(split(951_868_800, 0).date, date(2000, 3, 1));
+        assert_eq!(split(951_868_800, 0).unwrap().date, date(2000, 3, 1));
     }
 
     #[test]
     fn new_year_2026_is_a_thursday() {
-        let l = split(1_767_225_600, 0);
+        let l = split(1_767_225_600, 0).unwrap();
         assert_eq!(l.date, date(2026, 1, 1));
         assert_eq!(l.weekday, Weekday::Thursday);
     }
 
     #[test]
     fn end_of_2026_with_time() {
-        let l = split(1_798_729_509, 0);
+        let l = split(1_798_729_509, 0).unwrap();
         assert_eq!(l.date, date(2026, 12, 31));
         assert_eq!(l.weekday, Weekday::Thursday);
         assert_eq!(
@@ -150,7 +154,7 @@ mod tests {
 
     #[test]
     fn last_second_of_2099() {
-        let l = split(4_102_444_799, 0);
+        let l = split(4_102_444_799, 0).unwrap();
         assert_eq!(l.date, date(2099, 12, 31));
         assert_eq!(
             l.time,
@@ -165,7 +169,7 @@ mod tests {
     #[test]
     fn offset_moves_across_midnight() {
         // 1970-01-01 23:00 UTC is 1970-01-02 00:00 at UTC+1.
-        let l = split(82_800, 3600);
+        let l = split(82_800, 3600).unwrap();
         assert_eq!(l.date, date(1970, 1, 2));
         assert_eq!(l.time.hour, 0);
         assert_eq!(l.weekday, Weekday::Friday);
@@ -174,7 +178,7 @@ mod tests {
     #[test]
     fn instants_before_1970_are_handled() {
         // 1969-12-31 23:59:59 UTC.
-        let l = split(-1, 0);
+        let l = split(-1, 0).unwrap();
         assert_eq!(l.date, date(1969, 12, 31));
         assert_eq!(l.weekday, Weekday::Wednesday);
         assert_eq!(
@@ -185,5 +189,23 @@ mod tests {
                 second: 59
             }
         );
+    }
+
+    #[test]
+    fn the_last_representable_day_in_the_year_9999() {
+        // 9999-12-31 23:59:59 UTC.
+        let l = split(253_402_300_799, 0).unwrap();
+        assert_eq!(l.date, date(9999, 12, 31));
+        assert_eq!(l.time.second, 59);
+    }
+
+    #[test]
+    fn extreme_inputs_do_not_panic() {
+        // The shift saturates, and a year that does not fit i32 gives None.
+        assert_eq!(split(i64::MAX, 0), None);
+        assert_eq!(split(i64::MIN, 0), None);
+        assert_eq!(split(i64::MAX, i32::MAX), None);
+        assert_eq!(split(i64::MIN, i32::MIN), None);
+        assert_eq!(split(i64::MIN, i32::MAX), None);
     }
 }

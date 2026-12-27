@@ -71,9 +71,12 @@ impl App {
         for event in self.buttons.update(now_ms, raw_buttons).iter() {
             self.face.on_event(event);
         }
-        match rtc.unix_seconds() {
-            Some(unix_s) => {
-                let local = calendar::split(unix_s, self.offset_s);
+        // No time, or a time whose year does not fit: keep the last frame.
+        let local = rtc
+            .unix_seconds()
+            .and_then(|unix_s| calendar::split(unix_s, self.offset_s));
+        match local {
+            Some(local) => {
                 self.face.render(&local, fb)?;
                 Ok(true)
             }
