@@ -1,0 +1,14 @@
+# probe-rs / cargo-embed configuration for the bring-up binary (fw-bringup).
+#
+# NOT RUN BY AGENTS. UNVERIFIED ON HARDWARE. The `chip` value is a placeholder:
+# the main MCU is not yet identified (checkpoint C0b). The owner sets `chip`
+# once it is known, and runs this only on the spare watch over SWD (docs/checkpoints.md,
+# C-P3-3). Nothing here may flash a watch before Phase 0 is complete.
+[default.general]
+chip = "UNKNOWN-SET-BY-OWNER"
+
+[default.reset]
+halt_afterwards = false
+
+[default.rtt]
+enabled = true
