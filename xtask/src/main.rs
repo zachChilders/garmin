@@ -17,6 +17,8 @@ use std::process::{Command, ExitCode};
 use object::read::elf::{ElfFile, FileHeader, ProgramHeader};
 use object::{elf, Endianness, File as ObjectFile};
 
+mod fcf;
+
 /// The stock file whose headers and descriptors the image is packed with.
 const TEMPLATE_NAME: &str = "Forerunner245_1370.gcd";
 /// Block type of the main application region.
@@ -186,6 +188,13 @@ fn pack_to(elf: &Path, out: &Path) -> Result<PathBuf, String> {
 
     let elf_bytes = fs::read(elf).map_err(|e| format!("{}: {e}", elf.display()))?;
     let image = flatten(&elf_bytes)?;
+    // Refuse before anything is written: an FSEC that secures the chip locks
+    // out SWD permanently. The check mirrors tools/swd (fcf.rs).
+    if let fcf::Report::Unsecured { warnings, .. } = fcf::check_fcf(0, &image)? {
+        for warning in warnings {
+            eprintln!("warning: FCF: {warning}");
+        }
+    }
 
     let packed =
         gcd::pack::pack(&template, &[(MAIN_REGION, &image)], None).map_err(|e| e.to_string())?;
