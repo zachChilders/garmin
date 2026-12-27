@@ -1,9 +1,8 @@
 //! Flash configuration field (FCF) guard for `build-update`.
 //!
 //! UNVERIFIED ON HARDWARE. Kinetis hypothesis: the FCF sits at `0x400`-`0x40F`,
-//! and its FSEC byte at `0x40C` sets flash security and mass erase. The rules
-//! below mirror `check_fcf` in `tools/swd/swd.py`, so the packer and the probe
-//! tool agree. The FSEC bit meanings are not checked against a datasheet.
+//! and its FSEC byte at `0x40C` sets flash security and mass erase. The FSEC
+//! bit meanings are not checked against a datasheet.
 //!
 //! SAFETY: writing an FSEC that secures the chip with mass erase disabled
 //! locks out SWD permanently. `build-update` must refuse such an image before

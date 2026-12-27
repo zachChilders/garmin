@@ -44,7 +44,7 @@ Agents never flash a watch, write to a mounted `GARMIN` volume, or touch a debug
 3. Control test: rebuild stock from a recipe, confirm identical bytes, flash.
 4. Signature test: change a visible string without changing its length, repack, flash.
 5. Version test: does the watch refuse older or equal versions, and does flag `0x000b` change that.
-6. Spare watch: identify the main chip, find SWD pads, dump all flash with `probe-rs`, look for a bootloader recovery mode.
+6. Spare watch: identify the main chip, find SWD pads, dump all flash with `tools/swd` (OpenOCD), look for a bootloader recovery mode.
 
 Go/no-go: continue past Phase 2 only if a patched image runs and SWD reflashing works.
 

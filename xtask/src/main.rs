@@ -189,7 +189,7 @@ fn pack_to(elf: &Path, out: &Path) -> Result<PathBuf, String> {
     let elf_bytes = fs::read(elf).map_err(|e| format!("{}: {e}", elf.display()))?;
     let image = flatten(&elf_bytes)?;
     // Refuse before anything is written: an FSEC that secures the chip locks
-    // out SWD permanently. The check mirrors tools/swd (fcf.rs).
+    // out SWD permanently. See fcf.rs.
     if let fcf::Report::Unsecured { warnings, .. } = fcf::check_fcf(0, &image)? {
         for warning in warnings {
             eprintln!("warning: FCF: {warning}");
