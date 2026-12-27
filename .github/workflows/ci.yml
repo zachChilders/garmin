@@ -34,3 +34,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build the firmware skeleton
         run: cargo build -p fw --release --target thumbv7em-none-eabihf
+
+  pac:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Add the watch target
+        run: rustup target add thumbv7em-none-eabihf
+      - uses: Swatinem/rust-cache@v2
+      - name: Build the PAC stub (UNVERIFIED ON HARDWARE)
+        run: cargo build -p fr245-pac --target thumbv7em-none-eabihf
