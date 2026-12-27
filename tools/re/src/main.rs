@@ -81,6 +81,13 @@ enum Command {
         #[arg(long = "entry", value_parser = parse_hex)]
         entries: Vec<u32>,
     },
+    /// Trace reachable code and list SP writes, system-register writes and
+    /// interrupt-state changes: the state left for the application.
+    Handoff {
+        /// Extra entry addresses, in hex. The reset vector is used when none are given.
+        #[arg(long = "entry", value_parser = parse_hex)]
+        entries: Vec<u32>,
+    },
     /// Count instruction-set extensions and FPU precision, to pick the Cortex-M target.
     Isa,
 }
@@ -375,6 +382,17 @@ fn cmd_strings(image: &Image, min: usize, loose: bool) {
     }
 }
 
+/// The given entries, or the region's reset vector when none are given.
+fn reset_or(image: &Image, entries: &[u32]) -> Result<Vec<u32>, String> {
+    if !entries.is_empty() {
+        return Ok(entries.to_vec());
+    }
+    let reset = image
+        .word(image.base.wrapping_add(4))
+        .ok_or("no reset vector in the region")?;
+    Ok(vec![reset])
+}
+
 fn run(cli: &Cli, fixtures: &Path) -> Result<(), String> {
     let raw_region = cli.region.ok_or("--region is required")?;
     let base = cli.base.ok_or("--base is required")?;
@@ -393,16 +411,8 @@ fn run(cli: &Cli, fixtures: &Path) -> Result<(), String> {
         Command::Strings { min, loose } => cmd_strings(&image, *min, *loose),
         Command::Stores => flow::cmd_stores(&image)?,
         Command::Branches => flow::cmd_branches(&image)?,
-        Command::Reach { entries } => {
-            let mut starts = entries.clone();
-            if starts.is_empty() {
-                let reset = image
-                    .word(image.base.wrapping_add(4))
-                    .ok_or("no reset vector in the region")?;
-                starts.push(reset);
-            }
-            cfg::cmd_reach(&image, &starts)?;
-        }
+        Command::Reach { entries } => cfg::cmd_reach(&image, &reset_or(&image, entries)?)?,
+        Command::Handoff { entries } => cfg::cmd_handoff(&image, &reset_or(&image, entries)?)?,
         Command::Isa => {
             let insns = disassemble(&image)?;
             let undecoded = (image.bytes.len() - insns.iter().map(|i| i.size).sum::<usize>()) / 2;
