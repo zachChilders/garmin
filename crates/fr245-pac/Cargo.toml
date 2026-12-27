@@ -1,0 +1,15 @@
+[package]
+name = "fr245-pac"
+description = "Peripheral access crate for the Forerunner 245 main MCU (UNVERIFIED ON HARDWARE)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# UNVERIFIED ON HARDWARE. Register names come from a hypothesised Kinetis K map
+# (svd/fr245-main.svd).
+#
+# No dependencies yet: the stub needs none. When scripts/gen-pac.sh output is
+# committed, the generated code needs `cortex-m = "0.7"` and `vcell = "0.1"`
+# added here.
+[dependencies]
