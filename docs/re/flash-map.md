@@ -32,7 +32,7 @@ suspect (C-P2-5b), so every flash address below depends on it.
 | RAM (app, per `memory.x`) | `0x20000000` to `0x2001b330` | `0x1b330` | `memory.x`; stock SP `0x2001b330` | Low: chip RAM map not confirmed | n/a |
 | FTFE flash controller | `0x40020000` | peripheral | `svd.md`, loader access | Medium (Kinetis map plus loader access) | n/a |
 | External storage controller (QuadSPI, hypothesis) | `0x400da000` | peripheral | `peripherals.md`, P2-4 SVD | Low | n/a |
-| External storage device (the Samsung part, as stated in the plan) | Unknown | Unknown | No evidence in the repo | None | Yes. Treat its contents as user data |
+| External storage device (a "Samsung 4GB" part, per the P2-6 task spec on the board; not in `docs/plan.md`) | Unknown | Unknown | No repo evidence for the part, its vendor or its size | None | Yes. Treat its contents as user data |
 | Flash filesystem (TFS, FFS, FAT) | Unknown (inside the storage above, or internal) | Unknown | strings in `02bd` | Low | Yes. User data and logs |
 | Calibration and reserved blocks | Unknown | Unknown | none located | None | Yes. Until located, all flash outside the main image is treated as do-not-erase |
 | Logo, display image, `files.bin`, resources | Unknown | Unknown | GCD region types only | None | Yes. Until located |
