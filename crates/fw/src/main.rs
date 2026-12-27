@@ -12,6 +12,9 @@
 
 mod watchdog;
 
+#[cfg(feature = "usb-msc")]
+mod usb_msc;
+
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 mod firmware {
     use core::panic::PanicInfo;
