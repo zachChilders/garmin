@@ -204,10 +204,27 @@ fn update(regs: &mut Regs, image: &Image, insn: &Insn, idx: usize) {
     regs.writer[dst] = Some((insn.addr, format!("{m} {}", insn.op_str)));
 }
 
+/// Clock, oscillator and power-mode blocks. These are the Kinetis K-series
+/// bases as recalled from the family memory map (`docs/re/cpu-target.md` names
+/// K8x). Not checked against the reference manual, so the names are labels only.
+pub const CLOCK_POWER_BLOCKS: [(u32, &str); 5] = [
+    (0x4004_8000, "SIM (system integration, clock gates)"),
+    (0x4006_4000, "MCG (clock generator)"),
+    (0x4006_5000, "OSC (crystal oscillator)"),
+    (0x4007_D000, "PMC (power management)"),
+    (0x4007_E000, "SMC (power mode control)"),
+];
+
 /// Name of the target block for an effective address, if it is one we track.
 fn label(effective: u32) -> Option<String> {
     if effective == VTOR {
         return Some("VTOR (0xe000ed08)".to_string());
+    }
+    if let Some((base, name)) = CLOCK_POWER_BLOCKS
+        .iter()
+        .find(|(base, _)| (*base..*base + BLOCK_LEN).contains(&effective))
+    {
+        return Some(format!("{name} block 0x{base:08x}"));
     }
     FLASH_BASES
         .iter()
@@ -583,11 +600,19 @@ mod tests {
     #[test]
     fn labels_flash_blocks_and_vtor() {
         assert_eq!(label(VTOR), Some("VTOR (0xe000ed08)".to_string()));
+        // 0x40064000 is named as the clock generator, not a flash candidate.
         assert_eq!(
             label(0x4006_4010),
-            Some("flash-controller block 0x40064000".to_string())
+            Some("MCG (clock generator) block 0x40064000".to_string())
         );
-        assert_eq!(label(0x4006_5000), None);
+        assert_eq!(
+            label(0x4004_7010),
+            Some("flash-controller block 0x40047000".to_string())
+        );
+        assert_eq!(
+            label(0x4006_5000),
+            Some("OSC (crystal oscillator) block 0x40065000".to_string())
+        );
         assert_eq!(label(0x1ffc_0000), None);
     }
 }
