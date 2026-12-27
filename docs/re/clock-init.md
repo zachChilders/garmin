@@ -15,10 +15,11 @@ UNVERIFIED ON HARDWARE. Nothing was run on a watch.
   on its own, because it counts Thumb-looking words, and small values are common.
 - The other vector entries do not land on function entries either. Entries 2 to 6, 11,
   12 and 15 point at a regular 12-byte stride (`0xa0a0`, `0xa0ac`, `0xa0c4`, `0xa0d0`,
-  `0xa0dc`), and each target is a small `ldr`/`bl` stub, not a function prologue. Stubs
-  like these are a common pattern, so this does not prove the base is wrong. It does
-  mean base 0 is less certain than `docs/re/02bd-header.md` concluded. Reviewer-opus
-  noted the same thing on an earlier head.
+  `0xa0dc`). The targets are mixed. `0xa0ac` is a `pop` epilogue, `0xa0b8` is a tail `b`,
+  `0xa0c4` is mid-function (`cmp`), `0xa0dc` is mid-function (`strh.w`), and `0xa0a0` and
+  `0xa0d0` are not instruction starts at all. They are not uniform `ldr`/`bl` stubs. The
+  mix of epilogues, tail branches and mid-instruction targets is what makes base 0
+  suspect. Reviewer-opus noted the same thing on an earlier head.
 - So two things are suspect: the reset word, and the base. Test both first, for example by
   reading the stock vector table on hardware (owner checkpoint C-P2-5).
 - `reach` from `0x31f1` covers 95 instructions, 4 function entries and 3 direct calls,
@@ -30,8 +31,9 @@ UNVERIFIED ON HARDWARE. Nothing was run on a watch.
 the vector table: 58 Thumb entries inside the image. Two things weaken it:
 
 - All base-0 vector targets miss function entries. Entries 2 to 6, 11, 12 and 15 sit on a
-  12-byte stride (`0xa0a0`, `0xa0ac`, `0xa0c4`, `0xa0d0`, `0xa0dc`), and each is a small
-  `ldr`/`bl` stub or an epilogue, not a function prologue. Reviewer-opus noted the same.
+  12-byte stride (`0xa0a0`, `0xa0ac`, `0xa0c4`, `0xa0d0`, `0xa0dc`). They decode as an
+  epilogue (`0xa0ac`, `pop`), a tail branch (`0xa0b8`, `b`), mid-function code, or land
+  inside a multi-byte instruction (`0xa0a0`, `0xa0d0`). Reviewer-opus noted the same.
 - The reset vector `0x31f1` lands mid-function (section 1).
 
 So R2's base-0 result is unconfirmed. Nothing else in this note depends on it being right,
