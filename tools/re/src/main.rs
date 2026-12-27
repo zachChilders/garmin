@@ -68,6 +68,16 @@ enum Command {
         #[arg(long)]
         loose: bool,
     },
+    /// Print instructions from an address. A literal load shows the literal's
+    /// address and the value it loads.
+    Disasm {
+        /// First address, in hex.
+        #[arg(long, value_parser = parse_hex)]
+        addr: u32,
+        /// How many instructions to print.
+        #[arg(long, default_value_t = 64)]
+        count: usize,
+    },
     /// Print stores whose effective address is VTOR or a flash-controller block.
     /// Register values are tracked along a linear sweep, so hits are candidates.
     Stores,
@@ -221,6 +231,26 @@ pub(crate) struct Insn {
     pub(crate) size: usize,
     pub(crate) mnemonic: String,
     pub(crate) op_str: String,
+}
+
+/// Prints `count` instructions from `addr`. A literal load shows the literal's
+/// address and the value it loads.
+fn cmd_disasm(image: &Image, addr: u32, count: usize) -> Result<(), String> {
+    let insns = disassemble(image)?;
+    let Some(start) = insns.iter().position(|i| i.addr >= addr) else {
+        return Err(format!("0x{addr:08x} is not inside the image"));
+    };
+    for insn in insns.iter().skip(start).take(count) {
+        let note = literal_target(insn.addr, &insn.mnemonic, &insn.op_str)
+            .and_then(|at| image.word(at).map(|v| (at, v)))
+            .map(|(at, v)| format!("  ; literal 0x{at:08x} = 0x{v:08x}"))
+            .unwrap_or_default();
+        println!(
+            "0x{:08x}: {:<8} {}{}",
+            insn.addr, insn.mnemonic, insn.op_str, note
+        );
+    }
+    Ok(())
 }
 
 /// Disassembles the image in Thumb mode, linearly. Undecodable halfwords are skipped.
@@ -412,6 +442,7 @@ fn run(cli: &Cli, fixtures: &Path) -> Result<(), String> {
         Command::Vectors { count } => cmd_vectors(&image, *count),
         Command::Pools { cap, sites } => cmd_pools(&image, *cap, *sites)?,
         Command::Strings { min, loose } => cmd_strings(&image, *min, *loose),
+        Command::Disasm { addr, count } => cmd_disasm(&image, *addr, *count)?,
         Command::Stores => flow::cmd_stores(&image)?,
         Command::Branches => flow::cmd_branches(&image)?,
         Command::Reach { entries } => cfg::cmd_reach(&image, &reset_or(&image, entries)?)?,
