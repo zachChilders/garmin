@@ -61,6 +61,9 @@ proven on the boot path.
   It also has 10 `msr PRIMASK, rN` writes (undecoded by capstone, so the `handoff` tool
   names the register but not the value). Which of these runs before the app jump, and the
   value each one writes, is unknown.
+- Scope of these counts: the numbers above are for the reachable set only. Whole-image
+  linear-sweep counts are different. A reviewer's whole-image count was 3 `cpsie i` and 14
+  `msr PRIMASK` sites. That count was not reproduced in this note.
 - **Consequence for `crates/fw`:** the reset handler sets PRIMASK and CONTROL explicitly
   rather than inheriting them.
 
