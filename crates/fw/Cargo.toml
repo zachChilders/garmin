@@ -15,4 +15,5 @@ cortex-m-rt = "0.7"
 [[bin]]
 name = "fw"
 path = "src/main.rs"
-test = false
+# Unit tests run on the host. The target build has no test harness.
+test = true
