@@ -440,6 +440,76 @@ pub fn cmd_reach(image: &Image, entries: &[u32]) -> Result<(), String> {
     Ok(())
 }
 
+/// Name of a system register by its `SYSm` number (ARMv7-M `MSR`/`MRS`).
+fn sysm_name(sysm: u16) -> Option<&'static str> {
+    Some(match sysm {
+        0x08 => "MSP",
+        0x09 => "PSP",
+        0x10 => "PRIMASK",
+        0x11 => "BASEPRI",
+        0x12 => "BASEPRI_MAX",
+        0x13 => "FAULTMASK",
+        0x14 => "CONTROL",
+        _ => return None,
+    })
+}
+
+/// For an undecoded `MSR` (`f38x 88xx`), the register name and source register.
+fn undecoded_msr(op: &str) -> Option<(&'static str, u16)> {
+    let mut halves = op.split_whitespace();
+    let h0 = u16::from_str_radix(halves.next()?, 16).ok()?;
+    let h1 = u16::from_str_radix(halves.next()?, 16).ok()?;
+    if h0 & 0xfff0 != 0xf380 || h1 & 0xff00 != 0x8800 {
+        return None;
+    }
+    Some((sysm_name(h1 & 0xff)?, h0 & 0xf))
+}
+
+/// `handoff`: reachable writes that define the state the loader leaves for the app:
+/// SP sources, system-register writes, and interrupt-mask changes.
+pub fn cmd_handoff(image: &Image, entries: &[u32]) -> Result<(), String> {
+    let cfg = trace(image, entries)?;
+    println!("reachable instructions: {}", cfg.insns.len());
+
+    let mut sp_writes = Vec::new();
+    let mut sysregs = Vec::new();
+    let mut irq = Vec::new();
+    for d in cfg.insns.values() {
+        let m = base_mnemonic(&d.mnemonic);
+        let op = d.op_str.as_str();
+        let first = op.split(',').next().unwrap_or("").trim();
+        if (m.starts_with("mov") || m.starts_with("ldr")) && first == "sp"
+            || (m == "msr" && op.contains("msp"))
+        {
+            sp_writes.push((d.addr, format!("{} {}", d.mnemonic, op)));
+        }
+        if m == "msr" {
+            sysregs.push((d.addr, format!("{} {}", d.mnemonic, op)));
+        } else if d.mnemonic == UNDECODED {
+            if let Some((name, rn)) = undecoded_msr(op) {
+                sysregs.push((d.addr, format!("msr {name}, r{rn} (undecoded by capstone)")));
+            }
+        }
+        if m.starts_with("cps") {
+            irq.push((d.addr, format!("{} {}", d.mnemonic, op)));
+        }
+    }
+
+    println!("\n== SP writes: {} ==", sp_writes.len());
+    for (addr, text) in sp_writes.iter().take(60) {
+        println!("  0x{addr:08x}  {text}");
+    }
+    println!("\n== System-register writes (msr): {} ==", sysregs.len());
+    for (addr, text) in sysregs.iter().take(60) {
+        println!("  0x{addr:08x}  {text}");
+    }
+    println!("\n== Interrupt-state changes (cps*): {} ==", irq.len());
+    for (addr, text) in irq.iter().take(60) {
+        println!("  0x{addr:08x}  {text}");
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -525,6 +595,30 @@ mod tests {
         let addrs: Vec<u32> = cfg.insns.keys().copied().collect();
         assert_eq!(addrs, vec![0, 4]);
         assert_eq!(cfg.undecoded, vec![0]);
+    }
+
+    #[test]
+    fn undecoded_msr_names_the_system_register() {
+        // f380 8814: msr CONTROL, r0. f383 8810: msr PRIMASK, r3.
+        assert_eq!(undecoded_msr("f380 8814"), Some(("CONTROL", 0)));
+        assert_eq!(undecoded_msr("f383 8810"), Some(("PRIMASK", 3)));
+        assert_eq!(undecoded_msr("f3ef 8510"), None);
+    }
+
+    #[test]
+    fn handoff_finds_mov_sp_in_reachable_code() {
+        // mov sp, r0 (0x4685); bx lr. The sp write must be in the reachable set.
+        let img = image(&[0x4685, 0x4770]);
+        let cfg = trace(&img, &[0]).unwrap();
+        let sp: Vec<u32> = cfg
+            .insns
+            .values()
+            .filter(|d| {
+                base_mnemonic(&d.mnemonic).starts_with("mov") && d.op_str.starts_with("sp,")
+            })
+            .map(|d| d.addr)
+            .collect();
+        assert_eq!(sp, vec![0]);
     }
 
     #[test]
