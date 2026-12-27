@@ -292,6 +292,162 @@ pub fn cmd_branches(image: &Image) -> Result<(), String> {
     Ok(())
 }
 
+/// Accesses through one peripheral base address, as seen by the linear sweep.
+#[derive(Debug, Default, Clone)]
+pub struct PeriphAgg {
+    /// Loads and stores through a register known to hold this base.
+    pub accesses: usize,
+    pub loads: usize,
+    pub stores: usize,
+    /// Stores whose value came from an ALU op shortly after a load of the same address:
+    /// read-modify-write candidates.
+    pub rmw: usize,
+    /// Distinct offsets used with this base.
+    pub offsets: std::collections::BTreeSet<i64>,
+    /// Access counts by width: 8, 16, 32 bits.
+    pub widths: [usize; 3],
+}
+
+/// True for a value a peripheral base could be: the peripheral region and its bit-band alias.
+fn is_peripheral(value: u32) -> bool {
+    (0x4000_0000..0x6000_0000).contains(&value) || (0x4200_0000..0x4400_0000).contains(&value)
+}
+
+/// Access width in bits from the mnemonic, for `ldr`/`str` and their byte and halfword forms.
+fn access_width(mnemonic: &str) -> usize {
+    let base = mnemonic.trim_start_matches("ldr").trim_start_matches("str");
+    if mnemonic.starts_with("ldrsb") || base.starts_with('b') {
+        8
+    } else if mnemonic.starts_with("ldrsh") || base.starts_with('h') {
+        16
+    } else {
+        32
+    }
+}
+
+/// Integer ALU mnemonics whose result can feed a store in a read-modify-write.
+fn is_alu(mnemonic: &str) -> bool {
+    let base = mnemonic
+        .strip_suffix(".w")
+        .or_else(|| mnemonic.strip_suffix(".n"))
+        .unwrap_or(mnemonic);
+    matches!(
+        base,
+        "orr"
+            | "orrs"
+            | "bic"
+            | "bics"
+            | "and"
+            | "ands"
+            | "eor"
+            | "eors"
+            | "orn"
+            | "orns"
+            | "bfi"
+            | "bfc"
+            | "add"
+            | "adds"
+            | "sub"
+            | "subs"
+    )
+}
+
+/// Groups loads and stores by the peripheral base they go through, over the linear sweep.
+pub fn periph_table(image: &Image) -> Result<std::collections::BTreeMap<u32, PeriphAgg>, String> {
+    let insns = disassemble(image)?;
+    let mut regs = Regs::default();
+    let mut table: std::collections::BTreeMap<u32, PeriphAgg> = std::collections::BTreeMap::new();
+    // Recent ALU results (index, destination register) and loads (index, effective address).
+    let mut alu_recent: Vec<(usize, usize)> = Vec::new();
+    let mut load_recent: Vec<(usize, u32)> = Vec::new();
+    for (idx, insn) in insns.iter().enumerate() {
+        let m = insn.mnemonic.as_str();
+        let ops = operands(&insn.op_str);
+        if (m.starts_with("ldr") || m.starts_with("str")) && ops.len() >= 2 {
+            if let Some((base, offset)) = ops.last().and_then(|o| mem_operand(o)) {
+                if let Some(known) = regs.get(base, idx) {
+                    if is_peripheral(known.value) {
+                        let effective = known.value.wrapping_add(offset as u32);
+                        let is_store = m.starts_with("str");
+                        let width = access_width(m);
+                        let mut rmw = false;
+                        if is_store {
+                            if let Some(src) = reg_index(&ops[0]) {
+                                let fed = alu_recent
+                                    .iter()
+                                    .any(|&(i, dst)| dst == src && idx - i <= 4);
+                                let read_first = load_recent
+                                    .iter()
+                                    .any(|&(i, addr)| addr == effective && idx - i <= 8);
+                                rmw = fed && read_first;
+                            }
+                        }
+                        let agg = table.entry(known.value).or_default();
+                        agg.accesses += 1;
+                        if is_store {
+                            agg.stores += 1;
+                        } else {
+                            agg.loads += 1;
+                            load_recent.push((idx, effective));
+                        }
+                        if rmw {
+                            agg.rmw += 1;
+                        }
+                        agg.offsets.insert(offset);
+                        agg.widths[match width {
+                            8 => 0,
+                            16 => 1,
+                            _ => 2,
+                        }] += 1;
+                    }
+                }
+            }
+        }
+        if is_alu(m) {
+            if let Some(dst) = ops.first().map(String::as_str).and_then(reg_index) {
+                alu_recent.push((idx, dst));
+            }
+        }
+        alu_recent.retain(|&(i, _)| idx - i <= 8);
+        load_recent.retain(|&(i, _)| idx - i <= 16);
+        update(&mut regs, image, insn, idx);
+    }
+    Ok(table)
+}
+
+/// `periph`: print peripheral bases with their access patterns.
+pub fn cmd_periph(image: &Image) -> Result<(), String> {
+    let table = periph_table(image)?;
+    let mut rows: Vec<(u32, PeriphAgg)> = table.into_iter().collect();
+    rows.sort_by_key(|(_, agg)| std::cmp::Reverse(agg.accesses));
+    println!(
+        "== Peripheral bases (linear sweep): {} bases, {} accesses ==",
+        rows.len(),
+        rows.iter().map(|(_, a)| a.accesses).sum::<usize>()
+    );
+    for (base, agg) in rows.iter().take(80) {
+        let offsets: Vec<String> = agg
+            .offsets
+            .iter()
+            .take(12)
+            .map(|o| format!("{o:#x}"))
+            .collect();
+        println!(
+            "  0x{base:08x}  accesses {}  loads {}  stores {}  rmw {}  widths 8/16/32 = {}/{}/{}  offsets ({} distinct): {}",
+            agg.accesses,
+            agg.loads,
+            agg.stores,
+            agg.rmw,
+            agg.widths[0],
+            agg.widths[1],
+            agg.widths[2],
+            agg.offsets.len(),
+            offsets.join(" ")
+        );
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -390,6 +546,38 @@ mod tests {
         update(&mut regs, &image, &insn(0x1000, "mov", "r2, #5"), 0);
         assert!(regs.get(2, WINDOW).is_some());
         assert!(regs.get(2, WINDOW + 1).is_none());
+    }
+
+    #[test]
+    fn read_modify_write_through_a_peripheral_base_is_counted() {
+        // 0: ldr r0, [pc, #4] (literal at 8 = 0x40064000)
+        // 2: ldr r1, [r0, #4]   4: orrs r1, r2   6: str r1, [r0, #4]
+        // 8: literal 0x40064000 (low half, then high half)
+        let img = Image {
+            base: 0,
+            bytes: [0x4801u16, 0x6841, 0x4311, 0x6041, 0x4000, 0x4006, 0x4770]
+                .iter()
+                .flat_map(|h| h.to_le_bytes())
+                .collect(),
+        };
+        let table = periph_table(&img).unwrap();
+        let agg = table.get(&0x4006_4000).expect("base found");
+        assert_eq!(agg.accesses, 2);
+        assert_eq!(agg.loads, 1);
+        assert_eq!(agg.stores, 1);
+        assert_eq!(agg.rmw, 1);
+        assert_eq!(agg.widths[2], 2, "both are 32-bit");
+        assert!(agg.offsets.contains(&4));
+    }
+
+    #[test]
+    fn access_width_from_mnemonic() {
+        assert_eq!(access_width("ldr"), 32);
+        assert_eq!(access_width("ldr.w"), 32);
+        assert_eq!(access_width("ldrb"), 8);
+        assert_eq!(access_width("strb.w"), 8);
+        assert_eq!(access_width("ldrh"), 16);
+        assert_eq!(access_width("ldrsh"), 16);
     }
 
     #[test]

@@ -81,6 +81,9 @@ enum Command {
         #[arg(long = "entry", value_parser = parse_hex)]
         entries: Vec<u32>,
     },
+    /// Group loads and stores by the peripheral base they go through, with
+    /// offsets, widths and read-modify-write counts.
+    Periph,
     /// Trace reachable code and list SP writes, system-register writes and
     /// interrupt-state changes: the state left for the application.
     Handoff {
@@ -412,6 +415,7 @@ fn run(cli: &Cli, fixtures: &Path) -> Result<(), String> {
         Command::Stores => flow::cmd_stores(&image)?,
         Command::Branches => flow::cmd_branches(&image)?,
         Command::Reach { entries } => cfg::cmd_reach(&image, &reset_or(&image, entries)?)?,
+        Command::Periph => flow::cmd_periph(&image)?,
         Command::Handoff { entries } => cfg::cmd_handoff(&image, &reset_or(&image, entries)?)?,
         Command::Isa => {
             let insns = disassemble(&image)?;
