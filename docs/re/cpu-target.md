@@ -64,7 +64,7 @@ The source path `HWM\core\garminos\processor\kinetis\k8x\hwm_clock.c` and `hwm_d
 
 ## Open items
 
-1. **Confirm the core on hardware (Phase 2, owner).** Read `SCB->CPUID` over SWD. Cortex-M4 reads `0x410FC24x`. Cortex-M7 reads `0x411FC27x`. Any other value, or an M33, changes the target.
+1. **Confirm the core on hardware (Phase 0, owner step; not a blocker for this decision).** Read `SCB->CPUID` over SWD. Cortex-M4 reads `0x410FC24x`. Cortex-M7 reads `0x411FC27x`. Any other value, or an M33, changes the target.
 2. **Install the target** before building firmware: `rustup target add thumbv7em-none-eabihf`. It is not installed on the worker-1 machine (checked with `rustup target list --installed`).
 3. **Linear-sweep noise.** A sweep through data gives a noise floor. Use the counts for comparison, not as exact totals.
 
