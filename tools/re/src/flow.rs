@@ -299,6 +299,7 @@ mod tests {
     fn insn(addr: u32, mnemonic: &str, op_str: &str) -> Insn {
         Insn {
             addr,
+            size: 2,
             mnemonic: mnemonic.to_string(),
             op_str: op_str.to_string(),
         }

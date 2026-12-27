@@ -9,6 +9,7 @@
 //! - `strings`: printable strings with their addresses.
 //! - `stores`: stores to VTOR or a flash-controller block (see `flow`).
 //! - `branches`: indirect branches and the instruction that set their register.
+//! - `isa`: instruction-set and FPU classes, with mnemonic counts and samples.
 //!
 //! Output is addresses, counts and short text. It never prints raw firmware
 //! bytes. Strings can still come from firmware, so do not commit the output.
@@ -22,6 +23,7 @@ use clap::{Parser, Subcommand};
 use gcd::descriptor;
 
 mod flow;
+mod isa;
 
 /// Stock file that holds the regions this tool reads.
 const FIXTURE: &str = "Forerunner245_1370.gcd";
@@ -71,6 +73,8 @@ enum Command {
     /// Print indirect branches (bx/blx on a register), with the instruction
     /// that last set the register.
     Branches,
+    /// Count instruction-set extensions and FPU precision, to pick the Cortex-M target.
+    Isa,
 }
 
 /// Parses a hex number, with or without a `0x` prefix.
@@ -193,14 +197,16 @@ pub fn strings(image: &Image, min: usize, loose: bool) -> Vec<(u32, String)> {
 }
 
 /// One disassembled instruction, reduced to what the analysis needs.
-struct Insn {
-    addr: u32,
-    mnemonic: String,
-    op_str: String,
+pub(crate) struct Insn {
+    pub(crate) addr: u32,
+    /// Size in bytes: 2 for a 16-bit encoding, 4 for a 32-bit one.
+    pub(crate) size: usize,
+    pub(crate) mnemonic: String,
+    pub(crate) op_str: String,
 }
 
 /// Disassembles the image in Thumb mode, linearly. Undecodable halfwords are skipped.
-fn disassemble(image: &Image) -> Result<Vec<Insn>, String> {
+pub(crate) fn disassemble(image: &Image) -> Result<Vec<Insn>, String> {
     let cs = Capstone::new()
         .arm()
         .mode(capstone::arch::arm::ArchMode::Thumb)
@@ -226,6 +232,7 @@ fn disassemble(image: &Image) -> Result<Vec<Insn>, String> {
             Some((size, mnemonic, op_str)) => {
                 out.push(Insn {
                     addr,
+                    size,
                     mnemonic,
                     op_str,
                 });
@@ -378,6 +385,11 @@ fn run(cli: &Cli, fixtures: &Path) -> Result<(), String> {
         Command::Strings { min, loose } => cmd_strings(&image, *min, *loose),
         Command::Stores => flow::cmd_stores(&image)?,
         Command::Branches => flow::cmd_branches(&image)?,
+        Command::Isa => {
+            let insns = disassemble(&image)?;
+            let undecoded = (image.bytes.len() - insns.iter().map(|i| i.size).sum::<usize>()) / 2;
+            isa::print(&isa::scan(&insns, undecoded));
+        }
     }
     Ok(())
 }

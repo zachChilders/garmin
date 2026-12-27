@@ -73,6 +73,31 @@ fn strings_print_with_addresses() {
 }
 
 #[test]
+fn isa_scan_of_the_loader_is_single_precision_only() {
+    // Pins the evidence behind docs/re/cpu-target.md: the loader has FPv4-SP
+    // arithmetic, no double precision, no FPv5 additions, no ARMv8-M instructions.
+    let Some(dir) = fixtures() else { return };
+    let (ok, stdout) = run(&dir, &["--region", "0x0505", "--base", "0x1ffc0000", "isa"]);
+    assert!(ok);
+    assert!(
+        stdout.contains("FPv4-SP single-precision arithmetic (.f32): 31"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("FPv5-DP double-precision arithmetic (.f64): 0"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("FPv5 additions (VSEL, VMAXNM, VRINT, VCVT rounding): 0"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("ARMv8-M only (TrustZone, LDA/STL): 0"),
+        "{stdout}"
+    );
+}
+
+#[test]
 fn missing_region_is_an_error() {
     let Some(dir) = fixtures() else { return };
     let (ok, _) = run(
