@@ -17,6 +17,7 @@ mod usb_msc;
 
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 mod firmware {
+    #[cfg(not(feature = "logging"))]
     use core::panic::PanicInfo;
 
     use cortex_m::asm;
