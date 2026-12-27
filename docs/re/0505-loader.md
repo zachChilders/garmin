@@ -62,7 +62,7 @@ work in Phase 2.
 Three constants in the peripheral range look like data, not register addresses:
 
 - `0x5af05af0`: 2 sites (`0x1ffc3750`, `0x1ffc37e6`).
-- `0x5f3759e1`: 2 sites (`0x1ffc58fa`, `0x1ffc5e46`). This is the well-known fast inverse-square-root constant.
+- `0x5f3759e1`: 2 sites (`0x1ffc58fa`, `0x1ffc5e46`). Close to the fast inverse-square-root constant `0x5f3759df`, but not that value, so its meaning is unknown.
 - `0x4b679301`: 1 site (`0x1ffc4d8c`).
 
 ## System space
