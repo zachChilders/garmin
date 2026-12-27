@@ -14,7 +14,7 @@
 <device schemaVersion="1.1" xmlns:xs="http://www.w3.org/2001/XMLSchema-instance">
   <name>FR245_MAIN</name>
   <version>0.1-draft</version>
-  <description>Draft register map for the Forerunner 245 main MCU, from static analysis. UNVERIFIED ON HARDWARE.</description>
+  <description>Draft register map for the Forerunner 245 main MCU, from static analysis. Chip assumed to be an NXP Kinetis K-series part (most likely K28F), a HYPOTHESIS until the owner-run SIM_SDID read (checkpoint C-C3). UNVERIFIED ON HARDWARE.</description>
   <addressUnitBits>8</addressUnitBits>
   <width>32</width>
   <!-- CPU: Cortex-M4 with single-precision FPU (F0 decision in docs/re/cpu-target.md).
@@ -108,9 +108,10 @@
 
     <peripheral>
       <name>SIM_SCGC</name>
-      <description>Register block at 0x40048000 (clock-gating registers in the Kinetis SIM hypothesis). Offsets are from the absolute addresses seen. Store sites from docs/re/clock-init.md. Kinetis hypothesis, unverified. UNVERIFIED ON HARDWARE.</description>
+      <description>Register page at 0x40048000 in the Kinetis K-series SIM hypothesis (SIM base 0x40047000 plus 0x1000). Offsets are from the absolute addresses seen. Store sites from docs/re/clock-init.md. The offset 0x24 (SIM_SDID) is the identification read for checkpoint C-C3. Kinetis hypothesis, unverified. UNVERIFIED ON HARDWARE.</description>
       <baseAddress>0x40048000</baseAddress>
       <registers>
+        <register><name>SDID</name><description>SIM_SDID candidate at 0x40048024. Read at C-C3 to decode family, subfamily, series and pinout. Kinetis hypothesis, unverified. UNVERIFIED ON HARDWARE.</description><addressOffset>0x24</addressOffset><size>32</size><access>read-only</access></register>
         <register><name>REG_28</name><description>Observed at 0x40048028. 1 store site (clock-init.md). Kinetis hypothesis, unverified.</description><addressOffset>0x28</addressOffset><size>32</size><access>read-write</access></register>
         <register><name>REG_2C</name><description>Observed at 0x4004802c. 3 store sites. Kinetis hypothesis, unverified.</description><addressOffset>0x2c</addressOffset><size>32</size><access>read-write</access></register>
         <register><name>REG_3C</name><description>Observed at 0x4004803c. 4 store sites. Kinetis hypothesis, unverified.</description><addressOffset>0x3c</addressOffset><size>32</size><access>read-write</access></register>

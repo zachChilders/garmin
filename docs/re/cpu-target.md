@@ -6,14 +6,14 @@
 - **Core: Cortex-M4F** (FPv4-SP single-precision FPU, DSP extension).
 - **Not supported by the image:** Cortex-M7 double precision (no double-precision arithmetic is used) and Cortex-M33 / ARMv8-M (no TrustZone or ARMv8-M-only instructions found).
 
-Confirm the core on hardware (see *Open items*). Do not rely on the chip's marketing name, which the spec says is unidentified.
+Confirm the core on hardware (see *Open items*). Do not rely on the chip's marketing name, which the spec says is unidentified. The chip is a Kinetis K-series hypothesis (most likely K28F); see *Chip identity* below. UNVERIFIED ON HARDWARE.
 
 ## Method
 
 `tools/re` gained an `isa` subcommand (`tools/re/src/isa.rs`). It is a linear sweep in Thumb mode with capstone. It counts instruction classes and prints the mnemonics in each class, plus five samples spread across the whole region. The scan is evidence, not proof. Data mixed into code adds noise, and the report says so.
 
 ```sh
-env GCD_FIXTURES_DIR=... cargo run -q -p fr245-re -- --region 0x02bd --base 0 isa
+env GCD_FIXTURES_DIR=... cargo run -q -p fr245-re -- --region 0x02bd --base 0x3000 isa
 env GCD_FIXTURES_DIR=... cargo run -q -p fr245-re -- --region 0x0505 --base 0x1ffc0000 isa
 ```
 
@@ -58,9 +58,21 @@ Advanced SIMD (NEON) appears in the main image at 6 885, including `vpmax`/`vpmi
 - **M7:** it has a double-precision FPU, but nothing in the image uses double precision. An M7 would run this code, so the ISA evidence cannot exclude it. M4F is the conservative choice, and the hardware check below settles it.
 - **M33:** no ARMv8-M instructions are found (see point 4), and no secure gateway exists.
 
-## Kinetis path (supporting, not relied on)
+## Chip identity: Kinetis K-series hypothesis (C3)
 
-The source path `HWM\core\garminos\processor\kinetis\k8x\hwm_clock.c` and `hwm_dma.c` (from R3, `docs/re/subsystems.md`) suggests an NXP Kinetis K8x part. My understanding is that the Kinetis K80 family is Cortex-M4F, but I have not checked that against NXP's datasheet. This agrees with the decision, but the decision rests on the image.
+**Status: HYPOTHESIS, UNVERIFIED ON HARDWARE.** Nothing here has been read from a watch. The chip is taken to be an NXP Kinetis K-series part, most likely a K28F, pending the owner-run `SIM_SDID` read (checkpoint **C-C3** in `docs/checkpoints.md`).
+
+Evidence, all from static analysis:
+
+- **Source path.** `HWM\core\garminos\processor\kinetis\k8x\hwm_clock.c` and `hwm_dma.c` (R3, `docs/re/subsystems.md`) name a Kinetis part.
+- **Loader RAM and entry.** The loader (`0x0505`) runs from `0x1ffc0000`, the K28F RAM window (recall, not checked against the datasheet). Its reset vector is at `0x1ffc01f0` (`docs/re/handoff.md`).
+- **Peripheral bases.** The loader and clock code touch MCG at `0x40064000`, OSC at `0x40065000`, SIM at `0x40047000` (with a register page at `0x40048000`), PMC at `0x4007d000`, SMC at `0x4007e000` and the FTFE flash controller at `0x40020000`. These are the K-series block bases as recalled. They are the reason for the hypothesis, not a confirmation of it.
+- **Access width.** The loader uses single-byte accesses on several blocks, which fits the Kinetis register style.
+- **Flash configuration field.** Physical `0x400`, the Kinetis FCF, lies in the bootloader in the first `0x3000` bytes. It is not in the `0x02bd` image (C1, merged as `e0f121f`, puts the `0x02bd` load base at `0x3000`, so image offset `0x400` is physical `0x3400`). The `S1` task reserves `0x400`-`0x40F` in `fw` on this basis, and it is also a hypothesis.
+
+The core choice does not depend on this. Cortex-M4F is what K28 is recalled to be, and the ISA evidence above supports M4F regardless. The chip identity matters for the SVD names, the PAC, and the FCF layout.
+
+**Confirming read (owner-run, C-C3):** on the spare watch over SWD, read `SIM_SDID` at `0x40048024` and decode its family, subfamily, series and pinout fields against the K-series reference manual. Also read the CoreSight ROM table designer, which should read NXP. A different family, or a non-NXP designer, retires this hypothesis and the SVD in `svd/fr245-main.svd` must be redone.
 
 ## Open items
 
@@ -72,7 +84,7 @@ The source path `HWM\core\garminos\processor\kinetis\k8x\hwm_clock.c` and `hwm_d
 
 ```sh
 env GCD_FIXTURES_DIR=/path/to/fixtures cargo run -q -p fr245-re -- --region 0x0505 --base 0x1ffc0000 isa
-env GCD_FIXTURES_DIR=/path/to/fixtures cargo run -q -p fr245-re -- --region 0x02bd --base 0 isa
+env GCD_FIXTURES_DIR=/path/to/fixtures cargo run -q -p fr245-re -- --region 0x02bd --base 0x3000 isa
 ```
 
 The loader case is pinned by a fixture test (`tools/re/tests/cli.rs`, `isa_scan_of_the_loader_is_single_precision_only`).
