@@ -12,6 +12,13 @@ publish.workspace = true
 cortex-m = "0.7"
 cortex-m-rt = "0.7"
 
+[features]
+# USB mass-storage skeleton (compile-only). UNVERIFIED ON HARDWARE. See docs/design/usb-msc.md.
+usb-msc = ["dep:usb-msc"]
+
+[dependencies]
+usb-msc = { path = "../usb-msc", optional = true }
+
 [[bin]]
 name = "fw"
 path = "src/main.rs"
