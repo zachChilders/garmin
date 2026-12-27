@@ -25,8 +25,8 @@ Limits that matter here:
 - The tracker follows no control flow. Accesses on the wrong path, or on paths where the base
   was set before the window, are missed or misattributed.
 - No ISR correlation. The sweep does not map which interrupt handler touches which base.
-- No vendor memory map was cross-checked. None is available offline, and the spec says to rely
-  on behaviour first.
+- No datasheet was checked. The Kinetis cross-reference below is from recall of the NXP K-series
+  memory map and is labelled as such. It is a hypothesis to test, not a source.
 
 ## Candidate bases
 
@@ -34,7 +34,7 @@ Filter: base aligned to `0x100`, at least 10 accesses. Counts are from the linea
 
 | Base | Accesses (loads / stores) | RMW | Widths 8/16/32 | Offsets seen | Access pattern | Hypothesis | Confidence |
 |---|---|---|---|---|---|---|---|
-| `0x40064000` | 166 (119 / 47) | 39 | 164 / 2 / 0 | 0x0-0x6, 0x8, 0xc, 0xd | Byte registers, many RMW | Byte-wide control block, such as GPIO or pin configuration | Low |
+| `0x40064000` | 166 (119 / 47) | 39 | 164 / 2 / 0 | 0x0-0x6, 0x8, 0xc, 0xd | Byte registers, many RMW | Clock generator (MCG-type), per the Kinetis cross-reference below. The earlier GPIO guess is withdrawn | Medium (widths fit, not confirmed) |
 | `0x400ac000` | 144 (63 / 81) | 7 | 17 / 15 / 112 | 0x0, 0xc, 0x2c, 0x34, 0x36, 0x38 | Mixed widths, store-heavy | Serial or display block (SPI, I2C, UART or LCD-type) | Low |
 | `0x400da000` | 80 (21 / 59) | 6 | 0 / 1 / 79 | 30 distinct, most in 0x100-0x3b0 | 32-bit, store-heavy, banked | Multi-channel block with per-channel banks (DMA, PLL or display) | Low |
 | `0x400a1000` | 63 (25 / 38) | 11 | 0 / 0 / 63 | 0x140-0x1bc, 0x184, 0x1a8-0x1bc | 32-bit banked above 0x140, RMW | Timer or clock block with per-channel banks | Low |
@@ -54,15 +54,34 @@ Bit-band alias regions (`0x42000000`-`0x43ffffff`) also appear, at addresses suc
 `0x428b4423` and `0x42xxxxxx`. Those values were not aligned to a peripheral base, so they are
 not classified here.
 
+## Kinetis cross-reference (hypotheses, from recall)
+
+Labelled hypotheses. They come from recall of the NXP Kinetis K-series memory map, as a reviewer
+pointed out. None is checked against a datasheet. Each row says how the access pattern fits.
+
+| Base | Kinetis block (from recall) | Fit with the access pattern | Confidence |
+|---|---|---|---|
+| `0x40064000` | MCG (clock generator) | 8-bit registers (164 of 166 accesses are byte-wide), many RMW | Medium |
+| `0x400ff000` | GPIO (port block) | 32-bit register file, store-heavy, offsets 0x0-0x14 in steps of 4 | Medium |
+| `0x40037000` | PIT (periodic interrupt timer) | 32-bit, sparse, offsets in a 0x100-0x138 bank | Low to medium |
+| `0x40008000` | eDMA (DMA controller) | 32-bit, read-heavy, offsets fit a per-channel layout | Low |
+| `0x40047000` | SIM (system integration, clock gating) | Two 32-bit registers with RMW | Low to medium |
+| `0x400da000` | QuadSPI, per the reviewer | 32-bit, store-heavy, banked at 0x100-0x3b0 | Low |
+
+The reviewer's cross-reference also places the other candidates (SIM, GPIO, PIT and eDMA) by
+offset. Those rows are consistent with the table above. Nothing here changes the flash-controller
+finding: no Kinetis block in this list is a flash controller, and the reviewer did not claim one.
+
 ## What the table supports, and what it does not
 
 - **Clock or reset control (`0x40047000`, low to medium).** Two 32-bit registers with 8 RMW
   sequences is the pattern a clock or power control pair would show. This is the most specific
   hypothesis, and it is still not established.
 - **Flash controller.** None of the four candidate blocks named in `docs/re/0505-loader.md`
-  (`0x40064000`, `0x400a1000`, `0x40047000`, `0x400da000`) shows a pattern that identifies it.
-  `0x40064000` has the most RMW activity, but its byte-wide access suggests a control block.
-  This table does not identify the flash controller.
+  (`0x40064000`, `0x400a1000`, `0x40047000`, `0x400da000`) is identified as the flash controller.
+  `0x40064000` is now a clock-generator hypothesis, not a flash block. `0x400da000` is the
+  closest match to a flash-interface role, if the reviewer's QuadSPI cross-reference holds. A
+  QuadSPI controller drives external flash. That is still unconfirmed.
 - **Timers, RTC, UART, SPI, I2C, PMIC, charger IO.** No base is identified as any of these.
   The serial and display hypotheses for `0x400ac000` are guesses from width and offsets.
 - **Interrupt-driven behaviour.** Not analysed (see Limits).
