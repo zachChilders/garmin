@@ -14,8 +14,8 @@ UNVERIFIED ON HARDWARE. Nothing was run on a watch.
   the vector-table scoring in `docs/re/02bd-header.md`. That scoring is weak evidence
   on its own, because it counts Thumb-looking words, and small values are common.
 - The other vector entries do not land on function entries either. Entries 2 to 6, 11,
-  12 and 15 point at a regular 12-byte stride (`0xa0a0`, `0xa0ac`, `0xa0c4`, `0xa0d0`,
-  `0xa0dc`). The targets are mixed. `0xa0ac` is a `pop` epilogue, `0xa0b8` is a tail `b`,
+  12 and 15 point at a regular 12-byte stride (`0xa0a0`, `0xa0ac`, `0xa0b8`, `0xa0c4`,
+  `0xa0d0`, `0xa0dc`). The targets are mixed. `0xa0ac` is a `pop` epilogue, `0xa0b8` is a tail `b`,
   `0xa0c4` is mid-function (`cmp`), `0xa0dc` is mid-function (`strh.w`), and `0xa0a0` and
   `0xa0d0` are not instruction starts at all. They are not uniform `ldr`/`bl` stubs. The
   mix of epilogues, tail branches and mid-instruction targets is what makes base 0
@@ -31,7 +31,7 @@ UNVERIFIED ON HARDWARE. Nothing was run on a watch.
 the vector table: 58 Thumb entries inside the image. Two things weaken it:
 
 - All base-0 vector targets miss function entries. Entries 2 to 6, 11, 12 and 15 sit on a
-  12-byte stride (`0xa0a0`, `0xa0ac`, `0xa0c4`, `0xa0d0`, `0xa0dc`). They decode as an
+  12-byte stride (`0xa0a0`, `0xa0ac`, `0xa0b8`, `0xa0c4`, `0xa0d0`, `0xa0dc`). They decode as an
   epilogue (`0xa0ac`, `pop`), a tail branch (`0xa0b8`, `b`), mid-function code, or land
   inside a multi-byte instruction (`0xa0a0`, `0xa0d0`). Reviewer-opus noted the same.
 - The reset vector `0x31f1` lands mid-function (section 1).
