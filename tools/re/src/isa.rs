@@ -52,7 +52,7 @@ const NEON: &[&str] = &[
     "vabal", "vhadd", "vhsub", "vrhadd", "vceq", "vcge", "vcgt", "vcle", "vclt", "vsra", "vrshr",
     "vsli", "vsri", "vqrshl", "vqdmulh", "vqdmull", "vld1", "vld2", "vld3", "vld4", "vst1", "vst2",
     "vst3", "vst4", "vdup", "vmovl", "vmovn", "vqmovn", "vcnt", "vbic", "vbsl", "vbif", "vbit",
-    "veor",
+    "veor", "vpmax", "vpmin", "vpadd", "vmax", "vmin", "vrecpe", "vrsqrte",
 ];
 
 /// Every hit of one category: address, decoded text, and mnemonic counts.
@@ -323,10 +323,12 @@ mod tests {
             &[
                 insn(0x100, 4, "vtbl.8", "d20, {d15}, d6"),
                 insn(0x104, 4, "vsub.i8", "d4, d1, d12"),
+                insn(0x108, 4, "vpmax.f32", "d15, d1, d1"),
             ],
             0,
         );
-        assert_eq!(r.neon.count(), 2);
+        assert_eq!(r.neon.count(), 3);
+        assert_eq!(r.fp_sp.count(), 0);
         assert_eq!(r.fp_d_regs.count(), 0);
         assert!(r.vfp.is_empty());
     }

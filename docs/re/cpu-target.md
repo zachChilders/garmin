@@ -23,11 +23,11 @@ The loader (`0x0505`) is the clean sample: 14 939 instructions and 124 halfwords
 
 | Class | Loader `0x0505` | Main `0x02bd` |
 |---|---|---|
-| FPv4-SP arithmetic (`.f32`) | 31 | 16 551 |
+| FPv4-SP arithmetic (`.f32`) | 31 | 16 371 |
 | FPv5-DP arithmetic (`.f64`) | 0 | 40 (see below) |
 | FPv5 additions (VSEL, VMAXNM, VRINT, VCVT rounding) | 0 | 165 |
-| D-register loads/stores/moves, no suffix | 2 | 5 139 |
-| Advanced SIMD (NEON, absent on Cortex-M) | 5 (data) | 6 423 (data) |
+| D-register loads/stores/moves, no suffix | 2 | 4 857 |
+| Advanced SIMD (NEON, absent on Cortex-M) | 5 (data) | 6 885 (data) |
 | DSP extension (ARMv7E-M) | 9 | 586 |
 | ARMv8-M only (`bxns`, `blxns`, `tt`, `sg`, LDA/STL) | 0 | 803 |
 
@@ -36,22 +36,22 @@ The loader (`0x0505`) is the clean sample: 14 939 instructions and 124 halfwords
 Single-precision arithmetic runs through the whole image, not one corner of it:
 
 - `0x00006a8c` `vmov.f32 s14, #5.000000e-01`
-- `0x0011d206` `vdiv.f32 s15, s14, s13`
-- `0x002214ee` `vsub.f32 s16, s16, s0`
-- `0x0034352a` `vcvt.f32.s32 s14, s15`
-- `0x004d7f10` `vpmax.f32 d15, d1, d1`
+- `0x0011cd14` `vcvt.s32.f32 s15, s15`
+- `0x00221532` `vmov.f32 s11, s20`
+- `0x003434a4` `vdiv.f32 s0, s12, s13`
+- `0x004d08d4` `vcmpe.f32 s14, s3`
 
-The mnemonic breakdown of the 16 551 `.f32` hits is led by `vmov`, `vcvt`, `vdiv`, `vcmpe`, `vmul`, `vcmp`, `vadd`, `vsub`, `vfma`.
+The mnemonic breakdown of the 16 371 `.f32` hits is led by `vmov`, `vcvt`, `vdiv`, `vcmpe`, `vmul`, `vcmp`, `vadd`, `vsub`, `vfma`. `vpmax`/`vpmin` are NEON-only pairwise instructions, so they are counted under NEON, not here.
 
 ## Why the target is M4F
 
-1. **There is an FPU, and it is single precision.** The loader has 31 `.f32` arithmetic instructions and no `.f64` at all. The main image has 16 551 `.f32` instructions spread over the whole region.
+1. **There is an FPU, and it is single precision.** The loader has 31 `.f32` arithmetic instructions and no `.f64` at all. The main image has 16 371 `.f32` instructions spread over the whole region.
 2. **No double-precision arithmetic.** Classic double-precision arithmetic (`vadd.f64`, `vmul.f64`, `vdiv.f64`, `vsqrt.f64`, `vsub.f64`) does not appear in the scan. The 40 `.f64` hits are all VSEL and VMAXNM mnemonics (`vmaxnm` 12, `vseleq` 12, `vselvs` 4, `vselge` 3, plus a few `vmla`, `vfma`, `vfnma`). Those are not double-precision arithmetic, and they are about 0.002% of the image. The Cortex-M7 double-precision FPU is therefore not needed.
 3. **DSP is present, as M4F requires.** 586 DSP instructions in the main image, and 9 in the loader. Cortex-M3 has no DSP. M4, M7 and M33 all do.
 4. **No ARMv8-M.** The 803 `bxns`, `blxns`, `tt` and `ttat` hits fit chance decoding, not code. BXNS and BLXNS are two 16-value families of 16-bit encodings, 32 of 65 536, or 0.05%. The main image has 803 of 2 033 838 decoded instructions, or 0.04%. `sg` (secure gateway, which every TrustZone image needs) appears zero times, and the loader has no ARMv8-M instruction at all.
 5. **FPv5 additions are noise.** The 165 VSEL, VMAXNM and VRINT hits include `vselvs.f16` (`0x00153d3c`) and `vmaxnm.f16` (`0x00163216`). No Cortex-M core has half-precision FP, so those decodes come from data. The loader has none of them. They are about 0.008% of the image, so they do not establish an FPv5 FPU.
 
-Advanced SIMD (NEON) appears in the main image at 6 423. No Cortex-M core implements NEON, so these are data decodes (for example `vtbl.8` at `0x00000416`, in the first kilobyte, which holds the vector table and no code).
+Advanced SIMD (NEON) appears in the main image at 6 885, including `vpmax`/`vpmin`, `vcge.f32` on D registers, and integer-typed forms. No Cortex-M core implements NEON, so these are data decodes. For example, `vtbl.8` at `0x00000416` cannot run on an M-profile core, so the decode is data.
 
 ## Why M7 and M33 are not picked
 
