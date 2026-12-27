@@ -7,7 +7,7 @@ offsets, counts and hashes only).
 
 ## Result
 
-- **Load base: 0x00000000.** Confirmed by vector-table evidence. Other candidate bases score zero.
+- **Load base: 0x00003000 (corrected, C1).** String-pointer scoring favours `0x3000` by a wide margin over base 0. Base 0 was wrong. See "Load base" below. UNVERIFIED ON HARDWARE.
 - **No header magic, length word or CRC/hash field found.** Neither the first 0x400 bytes nor the last 0x400 bytes contain a printable string, a word equal to the image size (or size-4, size-8), or a word matching any tested checksum.
 - The image starts directly with a Cortex-M vector table (the first 0x100 bytes).
 
@@ -24,11 +24,38 @@ offsets, counts and hashes only).
 | 0x20000000 | 0 | 9 898 |
 | 0x20010000 | 0 | 6 713 |
 
-The vector table is the strongest evidence. At base 0, 58 of 63 entries
-point into the image, and the reset vector (`0x31f1`, Thumb bit set) points
-to offset `0x31f0`. The pointer count alone does not decide the base, because
-small values are common in any image. Only the vector table is used as the
-decision criterion.
+**Correction (C1).** The vector-table test above does not decide the base, and the
+base-0 conclusion is wrong. Table words fall inside the image at both base 0 and base
+`0x3000`, so the test cannot tell them apart. That is a blind spot in the method, not
+evidence for base 0.
+
+Authoritative test: string-pointer scoring, `tools/re` subcommand `base`. For a candidate
+base `B`, each printable string at image offset `o` (at least 6 bytes) is a hit when the
+word `o + B` appears at an aligned offset in the image. A linker's pointer table produces
+these hits.
+
+| Candidate base | String-pointer hits |
+|---|---|
+| **0x00003000** | **703** |
+| 0x00003100 | 56 |
+| 0x00002f00 | 50 |
+| 0x00003200 | 49 |
+| 0x00000000 | 28 |
+
+Winner: `0x3000`, 25 times the score of base 0. The fixture-gated test
+`fixture_region_scores_0x3000_above_base_zero` in `tools/re/src/base.rs` asserts this on
+the stock file. The operator's count was 582 at base `0x3000` and 28 at base 0; the base-0
+figure matches, and the `0x3000` figure differs because the string extraction differs
+(this tool uses printable runs of 6 or more bytes, with four lowercase letters in a row,
+as in `tools/re strings`). The ranking does not depend on that difference.
+
+Reset vector and the image offset: the reset handler is at image offset `0x1f0` (`CPSID I`,
+then `MSR`, `DSB`, `LDR sp` and `BX`), so `0x3000 + 0x1f0 = 0x31f0`, which is the reset
+vector `0x31f1` with the Thumb bit cleared. The entry is at physical `0x31f0`.
+
+Image offset `0x400` is physical `0x3400`, which is code. The Kinetis flash configuration
+field is not in this image: it sits in a bootloader in the first `0x3000` bytes, which is not
+part of the `0x02bd` region. UNVERIFIED ON HARDWARE.
 
 Initial SP is `0x2001b330`, which lies in the `0x2000xxxx` RAM window. This
 matches the SP recorded in the plan.
@@ -120,6 +147,13 @@ tested value.
   aligned words only.
 
 ## Reproduce
+
+Load base (authoritative, C1):
+
+```sh
+GCD_FIXTURES_DIR=<fixtures> cargo run -p fr245-re -- --region 0x02bd --base 0 base
+GCD_FIXTURES_DIR=<fixtures> cargo test -p fr245-re fixture_region_scores_0x3000_above_base_zero
+```
 
 ```sh
 python3 -I scripts/re/02bd_integrity.py "$GCD_FIXTURES_DIR/Forerunner245_1370.gcd"
