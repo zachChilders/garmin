@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/fit", "crates/fw", "crates/gcd", "crates/gcd-cli", "crates/input", "xtask", "tools/re"]
+members = ["crates/fit", "crates/fw", "crates/gcd", "crates/gcd-cli", "crates/gps", "crates/input", "xtask", "tools/re"]
 # The fuzz crate needs nightly and libFuzzer; it is built with `cargo fuzz`.
 exclude = ["fuzz"]
 

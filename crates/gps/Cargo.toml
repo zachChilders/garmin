@@ -1,0 +1,9 @@
+[package]
+name = "gps"
+description = "NMEA 0183 GPS sentence parser (RMC and GGA), no_std, host-only"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
