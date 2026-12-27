@@ -1,0 +1,18 @@
+[package]
+name = "fw"
+description = "Firmware skeleton for the Forerunner 245 main image (not for flashing)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# Built only for the watch target. On the host the crate compiles to an empty
+# binary, so `cargo test --workspace` is unaffected.
+[target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
+cortex-m = "0.7"
+cortex-m-rt = "0.7"
+
+[[bin]]
+name = "fw"
+path = "src/main.rs"
+test = false
