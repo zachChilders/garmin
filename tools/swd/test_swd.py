@@ -181,10 +181,93 @@ class RecoverTest(unittest.TestCase):
         self.assertEqual(probe.downloads, [(image.resolve(), 0x200)])
 
 
+def fcf_image(fsec, base=0x400):
+    """A 16-byte FCF image at `base` with FSEC at 0x40C. Other bytes are 0xFF."""
+    data = bytearray(b"\xff" * 16)
+    data[swd.FSEC_ADDR - base] = fsec
+    return bytes(data)
+
+
+# Open setting: SEC=0b10 (unsecure), MEEN=0b01 (mass erase on), KEYEN=0b10 (key on).
+SAFE_FSEC = 0x92
+
+
+class FcfTest(unittest.TestCase):
+    def test_image_outside_the_fcf_is_not_checked(self):
+        self.assertIn("does not cover", swd.check_fcf(0x1000, b"\x00" * 16))
+
+    def test_safe_fsec_is_accepted(self):
+        self.assertIn("unsecured", swd.check_fcf(0x400, fcf_image(SAFE_FSEC)))
+
+    def test_erased_fsec_is_refused(self):
+        # 0xFF is what an erased FCF reads as: secured, so refuse it.
+        with self.assertRaisesRegex(swd.FcfError, "SEC would secure"):
+            swd.check_fcf(0x400, fcf_image(0xFF))
+
+    def test_secured_sec_field_is_refused(self):
+        with self.assertRaisesRegex(swd.FcfError, "SEC would secure"):
+            swd.check_fcf(0x400, fcf_image(0x90))
+
+    def test_disabled_mass_erase_is_refused(self):
+        # MEEN = 0b10 disables mass erase.
+        with self.assertRaisesRegex(swd.FcfError, "MEEN"):
+            swd.check_fcf(0x400, fcf_image(0xA2))
+
+    def test_backdoor_key_off_is_refused(self):
+        with self.assertRaisesRegex(swd.FcfError, "KEYEN"):
+            swd.check_fcf(0x400, fcf_image(0x12))
+
+    def test_partial_coverage_without_fsec_is_refused(self):
+        # Covers 0x400-0x407 only: FSEC cannot be verified.
+        with self.assertRaisesRegex(swd.FcfError, "cannot verify"):
+            swd.check_fcf(0x400, b"\xff" * 8)
+
+    def test_override_allows_a_refused_fsec(self):
+        status = swd.check_fcf(0x400, fcf_image(0xFF), override=True)
+        self.assertIn("overridden", status)
+
+    def test_flash_cli_refuses_an_erased_fsec_before_probing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "fcf.bin"
+            image.write_bytes(fcf_image(0xFF))
+            called = []
+            original = swd.Probe
+            swd.Probe = lambda *a, **k: called.append(a) or FakeProbe()
+            try:
+                code, err = run_main(
+                    ["flash", "--i-have-a-spare-watch", "--i-have-c-p2-5b-cleared",
+                     "--chip", "X", "--image", str(image), "--base", "0x400"]
+                )
+            finally:
+                swd.Probe = original
+        self.assertEqual(code, 2)
+        self.assertIn("refusing", err)
+        self.assertEqual(called, [])
+
+    def test_flash_cli_writes_when_fsec_is_safe(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "fcf.bin"
+            image.write_bytes(fcf_image(SAFE_FSEC))
+            probe = FakeProbe()
+            original = swd.Probe
+            swd.Probe = lambda *a, **k: probe
+            try:
+                code, _ = run_main(
+                    ["flash", "--i-have-a-spare-watch", "--i-have-c-p2-5b-cleared",
+                     "--chip", "X", "--image", str(image), "--base", "0x400"]
+                )
+            finally:
+                swd.Probe = original
+        self.assertEqual(code, 0)
+        self.assertEqual(len(probe.downloads), 1)
+
+
 def _ns(**kwargs):
     import argparse
 
-    return argparse.Namespace(**kwargs)
+    defaults = {"i_understand_fcf_may_lock_the_chip": False}
+    defaults.update(kwargs)
+    return argparse.Namespace(**defaults)
 
 
 if __name__ == "__main__":

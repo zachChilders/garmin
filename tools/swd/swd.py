@@ -14,6 +14,13 @@ Subcommands:
 
 Every subcommand refuses to run unless --i-have-a-spare-watch is passed.
 Every subcommand that writes flash also needs --i-have-c-p2-5b-cleared.
+
+SAFETY: flash and recover also run check_fcf() on the image. If the image covers the
+Kinetis Flash Configuration Field (0x400-0x40F), the FSEC byte at 0x40C is read, and
+the write is refused when it would secure the device, disable mass erase, or turn off
+backdoor-key access. That kind of write can lock the SWD port permanently. The bit
+meanings are recalled from the Kinetis manual and are UNVERIFIED against the datasheet
+for this part. --i-understand-fcf-may-lock-the-chip bypasses that check only.
 """
 
 import argparse
@@ -52,6 +59,49 @@ class HarnessError(Exception):
 
 class ProbeOutputError(HarnessError):
     """probe-rs printed something the parser does not recognise."""
+
+
+class FcfError(HarnessError):
+    """A write would change the Kinetis flash configuration field unsafely."""
+
+
+# Kinetis Flash Configuration Field: 0x400-0x40F. FSEC is the byte at 0x40C.
+# Bit meanings are recalled from the Kinetis manual, not checked against this part.
+FCF_START = 0x400
+FCF_END = 0x410
+FSEC_ADDR = 0x40C
+UNSECURED = 0b10  # SEC, MEEN and KEYEN all use this value for the open setting
+
+
+def check_fcf(base, image, override=False):
+    """Refuse an image whose FSEC byte would lock the chip.
+
+    `image` is the bytes to be written at `base`. Returns a short status string.
+    Raises FcfError when the write would secure the device, disable mass erase, or
+    turn off backdoor-key access. `override` only skips the refusal, not the check.
+    """
+    end = base + len(image)
+    if end <= FCF_START or base >= FCF_END:
+        return "image does not cover the flash configuration field"
+    if not (base <= FSEC_ADDR < end):
+        raise FcfError(
+            "image covers part of the flash configuration field but not FSEC (0x40C); "
+            "cannot verify it"
+        )
+    fsec = image[FSEC_ADDR - base]
+    problems = []
+    if fsec & 0b11 != UNSECURED:
+        problems.append("SEC would secure the device")
+    if (fsec >> 4) & 0b11 == UNSECURED:
+        problems.append("MEEN would disable mass erase")
+    if (fsec >> 6) & 0b11 != UNSECURED:
+        problems.append("KEYEN would turn off backdoor-key access")
+    if not problems:
+        return f"FSEC 0x{fsec:02X} leaves the chip unsecured and mass-erasable"
+    message = f"FSEC 0x{fsec:02X}: " + "; ".join(problems)
+    if override:
+        return message + " (overridden by --i-understand-fcf-may-lock-the-chip)"
+    raise FcfError(message + "; refusing (permanent SWD lockout risk)")
 
 
 def parse_words(text, count):
@@ -221,8 +271,9 @@ def cmd_flash(args):
     image = Path(args.image).expanduser().resolve()
     if not image.is_file():
         raise HarnessError(f"no such image: {image}")
+    status = check_fcf(args.base, image.read_bytes(), args.i_understand_fcf_may_lock_the_chip)
     Probe(args.chip).download(image, args.base)
-    print(f"flashed {image} at base 0x{args.base:08X}")
+    print(f"fcf: {status}\nflashed {image} at base 0x{args.base:08X}")
     return 0
 
 
@@ -231,12 +282,14 @@ def cmd_recover(args):
     manifest = Path(args.manifest).expanduser().resolve()
     info = json.loads(manifest.read_text())
     image = manifest.with_suffix(".bin")
-    digest = hashlib.sha256(image.read_bytes()).hexdigest()
+    data = image.read_bytes()
+    digest = hashlib.sha256(data).hexdigest()
     if digest != info["sha256"]:
         raise HarnessError("refusing: dump sha256 does not match its manifest")
     base = int(info["start"], 16)
+    status = check_fcf(base, data, args.i_understand_fcf_may_lock_the_chip)
     Probe(args.chip).download(image, base)
-    print(f"restored {image} at base 0x{base:08X}")
+    print(f"fcf: {status}\nrestored {image} at base 0x{base:08X}")
     return 0
 
 
@@ -270,6 +323,12 @@ def build_parser():
     p = sub.add_parser("flash", help="write an image (needs C-P2-5b gate)")
     common(p)
     p.add_argument(GATE_FLAG, dest="i_have_c_p2_5b_cleared", action="store_true")
+    p.add_argument(
+        "--i-understand-fcf-may-lock-the-chip",
+        dest="i_understand_fcf_may_lock_the_chip",
+        action="store_true",
+        help="bypass the FSEC check only; a refused FSEC can lock SWD permanently",
+    )
     p.add_argument("--image", required=True)
     p.add_argument("--base", required=True, type=lambda s: int(s, 0),
                    help="load base; no default, the 0x0 base is suspect until C-P2-5b")
@@ -278,6 +337,12 @@ def build_parser():
     p = sub.add_parser("recover", help="write a saved dump back (needs C-P2-5b gate)")
     common(p)
     p.add_argument(GATE_FLAG, dest="i_have_c_p2_5b_cleared", action="store_true")
+    p.add_argument(
+        "--i-understand-fcf-may-lock-the-chip",
+        dest="i_understand_fcf_may_lock_the_chip",
+        action="store_true",
+        help="bypass the FSEC check only; a refused FSEC can lock SWD permanently",
+    )
     p.add_argument("--manifest", required=True, help="the .json written by dump")
     p.set_defaults(func=cmd_recover)
     return parser
