@@ -196,3 +196,39 @@ fn refuses_an_image_that_would_secure_the_chip_and_writes_nothing() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The real `fw` ELF must be accepted, and its image must carry the unsecured
+/// FCF: the guard prints its backdoor warning only when FSEC is in the image.
+/// Uses the `fw` ELF that `cargo build -p fw --release --target
+/// thumbv7em-none-eabihf` leaves in `target/`. Skips if that file is absent.
+#[test]
+fn the_fw_image_is_accepted_with_an_unsecured_fcf() {
+    let Some(fixtures) = std::env::var_os("GCD_FIXTURES_DIR").map(PathBuf::from) else {
+        eprintln!("skipped: GCD_FIXTURES_DIR is unset");
+        return;
+    };
+    let elf = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../target/thumbv7em-none-eabihf/release/fw");
+    if !elf.exists() {
+        eprintln!("skipped: {} is not built", elf.display());
+        return;
+    }
+    let dir = scratch("fw-fcf");
+    let out = dir.join("GUPDATE.GCD");
+
+    let result = run(
+        &[
+            "--elf",
+            elf.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ],
+        Some("1"),
+        Some(&fixtures),
+    );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{stderr}");
+    assert!(stderr.contains("FCF: backdoor key is off"), "{stderr}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
