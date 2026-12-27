@@ -27,7 +27,7 @@ proven on the boot path.
 | VTOR | `0x1ffc0000` (the loader's own base) | store `str r3, [r4, #8]` at `0x1ffc3262`; base `0xe000ed00`, value from literals at `0x1ffc325e`, `0x1ffc3260` | Static. Runs before the jump: unknown |
 | SP | `0x1ffeb080` (loader's stack), not the app's | `ldr.w sp, [pc, #8]` at `0x1ffc01fe`, literal `0x1ffeb080` | Static. Only SP write on the reachable path |
 | CONTROL | `0` (thread mode, MSP) | `mov.w r0, #0` at `0x1ffc01f2`, `msr CONTROL, r0` at `0x1ffc01f6` | Static |
-| PRIMASK / interrupts | disabled at entry (`cpsid i` at `0x1ffc01f0`); one `cpsie i` at `0x1ffc39cc` | `handoff` output | Static. State at the jump: unknown |
+| PRIMASK / interrupts | disabled at entry (`cpsid i` at `0x1ffc01f0`). 16 `cps` changes and 10 `msr PRIMASK` writes are reachable, with values not resolved | `handoff` output | Static. State at the jump: unknown |
 | Clocks and PLLs | unknown | no identified clock-controller register | Unknown |
 | Peripherals left initialized | unknown | stores exist to four candidate blocks (R4), none identified | Unknown |
 | Jump instruction address | unknown | P2-1 found no jump to the app range | Unknown |
@@ -57,8 +57,10 @@ proven on the boot path.
 - The reset stub clears CONTROL: `mov.w r0, #0` then `msr CONTROL, r0`. CONTROL is 0 at
   the loader's entry, which means privileged thread mode on the main stack.
 - Interrupts are disabled at loader entry (`cpsid i` at `0x1ffc01f0`).
-- Reachable code enables interrupts once (`cpsie i` at `0x1ffc39cc`) and disables them in
-  several places. Which of these runs before the app jump is unknown.
+- Reachable code has 16 `cps` changes: 15 `cpsid i` and one `cpsie i` (at `0x1ffc39cc`).
+  It also has 10 `msr PRIMASK, rN` writes (undecoded by capstone, so the `handoff` tool
+  names the register but not the value). Which of these runs before the app jump, and the
+  value each one writes, is unknown.
 - **Consequence for `crates/fw`:** the reset handler sets PRIMASK and CONTROL explicitly
   rather than inheriting them.
 
