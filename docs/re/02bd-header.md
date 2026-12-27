@@ -65,16 +65,66 @@ bytes. 35 variants in total:
 **No match.** The stored checksum, if any, is not in the first or last 0x400
 bytes, and none of these functions matches a word there.
 
-## Not yet tested
+## Integrity hunt (R5)
 
-- Other CRC polynomials, reflected CRCs, CRC-32C, CRC-16 variants with other init values, and SHA-256 or SHA-1 digests.
-- Checksums stored in the GCD container (type-1 fixers, descriptor fields) that cover the image. These belong to the container, not the image header.
-- Ranges other than the five above, such as an interior header at a non-zero offset.
-- Loader-side checks. These are in the 0x0505 region, which R1 analyses.
+`scripts/re/02bd_integrity.py` tests more digests and checksums. It reads the
+GCD container directly, so no image file is written. It was run on the stock
+1370 file.
+
+**Verdict: no integrity value found in the searched space.** None of the tests
+below matched a word in the first or last 0x400 bytes of region 0x02bd, nor a
+descriptor field, nor a GCD type-1 fixer.
+
+What was tested:
+
+- Digests: MD5, SHA-1, SHA-224, SHA-256, SHA-384, SHA-512 and SHA3-256. Each
+  word of each digest was compared in both byte orders, and each full digest
+  was searched for as bytes. 14 ranges: the whole image, minus 4, 8, 12, 16,
+  20, 32 and 64 bytes, and from offsets 0x100, 0x200 and 0x400 (with and
+  without the last 4 bytes).
+- CRCs: CRC-32C, CRC-32/BZIP2, and 10 CRC-16 variants (XMODEM, AUG-CCITT,
+  GENIBUS, KERMIT, X-25, MODBUS, ARC, USB, DNP), each over the same 14 ranges.
+  The CRC code matches the published check value for each variant on
+  `"123456789"`.
+- Type-1 fixers: the five fixers in the GCD, compared with the one-byte sum
+  of each range. Zero matches out of 70 chances.
+- The test code was checked with a planted SHA-1 word: it reports the match
+  at `head@0x010`.
+
+Descriptor fields for 0x02bd (`0x1009=0x0c04`, `0x100d=0x055a`,
+`0x1014=0xd2`, `0x1015=0x320`, `0x2015=0x4d8000`) were not matched by any
+tested value.
+
+### Loader (0x0505)
+
+- No SHA-1, SHA-256, MD5 or CRC-32/CRC-32C constant appears in the loader
+  image, in either byte order at aligned offsets.
+- 868 Thumb literal loads resolve (T1 and T2 forms, linear sweep). None loads
+  a hash or CRC constant.
+- No literal load gives the size of region 0x02bd (`0x004d8000`), nor `size-4`
+  or `size-8`. So the loader does not seem to hold a loop bound equal to the
+  image size.
+- Loop detection was not done. There is no disassembler on this machine, so
+  the loader result is literal-pool evidence only. A loop that reads the whole
+  image could still exist.
+
+### What this does not rule out
+
+- A signature (for example RSA or ECDSA) over the image. These tests cannot
+  find one. Verifying a signature would need a key in the loader or in the
+  updater, which this test does not check.
+- A checksum with a different polynomial, init or range than those tested.
+- A check that uses a constant-free algorithm or runs at boot from code other
+  than the loader.
+- Hash constants loaded from unaligned addresses. The loader search used
+  aligned words only.
 
 ## Reproduce
 
 ```sh
-gcd dump "$GCD_FIXTURES_DIR/Forerunner245_1370.gcd" /tmp/r2/base
-python3 -I scripts/re/02bd_header.py /tmp/r2/base_02bd_d.bin
+python3 -I scripts/re/02bd_integrity.py "$GCD_FIXTURES_DIR/Forerunner245_1370.gcd"
+python3 -I scripts/re/02bd_header.py IMAGE.bin    # R2 script, needs a dumped image
 ```
+
+The integrity script takes about two minutes on the 5 MB image, mostly for the
+table-driven CRCs. It prints counts and offsets only.
