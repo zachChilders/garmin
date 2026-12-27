@@ -2,13 +2,17 @@
 //!
 //! `pack <elf>` flattens the loadable segments of a firmware ELF into a raw
 //! image, packs it as region 0x02bd into the FR245 1370 template from
-//! `$GCD_FIXTURES_DIR`, and writes `target/GUPDATE.GCD`. It does not flash
-//! anything or touch a mounted volume.
+//! `$GCD_FIXTURES_DIR`, and writes `target/GUPDATE.GCD`.
+//!
+//! `build-update` does the same for the `fw` crate, building it first. It
+//! refuses to run unless `FR245_I_UNDERSTAND=1` is set, and it prints a
+//! warning that the output must not be flashed yet. Nothing here flashes a
+//! device or touches a mounted volume.
 
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
 
 use object::read::elf::{ElfFile, FileHeader, ProgramHeader};
 use object::{elf, Endianness, File as ObjectFile};
@@ -18,28 +22,127 @@ const TEMPLATE_NAME: &str = "Forerunner245_1370.gcd";
 /// Block type of the main application region.
 const MAIN_REGION: u16 = 0x02bd;
 
+/// Rust target for the firmware (see docs/re/cpu-target.md).
+const FW_TARGET: &str = "thumbv7em-none-eabihf";
+/// Environment variable that must be `1` before `build-update` will run.
+const GATE_VAR: &str = "FR245_I_UNDERSTAND";
+const USAGE: &str = "usage:\n  cargo run -p xtask -- pack <elf> [--out PATH]\n  \
+    cargo run -p xtask -- build-update [--elf PATH] [--out PATH]";
+
+/// Options shared by `pack` and `build-update`.
+#[derive(Default, Debug, PartialEq, Eq)]
+struct Options {
+    elf: Option<PathBuf>,
+    out: Option<PathBuf>,
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
-    match args.as_slice() {
-        [command, elf] if command == "pack" => match pack(Path::new(elf)) {
-            Ok(out) => {
-                println!("wrote {}", out.display());
-                ExitCode::SUCCESS
-            }
-            Err(message) => {
-                eprintln!("xtask: {message}");
-                ExitCode::from(2)
-            }
-        },
-        _ => {
-            eprintln!("usage: cargo run -p xtask -- pack <elf>");
+    let result = match args.split_first() {
+        Some((command, rest)) if command == "pack" => parse_options(rest).and_then(|opts| {
+            let elf = opts.elf.clone().ok_or("pack needs an ELF path")?;
+            pack_to(&elf, &opts.out_or_default())
+        }),
+        Some((command, rest)) if command == "build-update" => {
+            parse_options(rest).and_then(build_update)
+        }
+        _ => Err(USAGE.to_string()),
+    };
+    match result {
+        Ok(out) => {
+            println!("wrote {}", out.display());
+            ExitCode::SUCCESS
+        }
+        Err(message) => {
+            eprintln!("xtask: {message}");
             ExitCode::from(2)
         }
     }
 }
 
-/// Packs the ELF at `elf` into `target/GUPDATE.GCD` and returns that path.
-fn pack(elf: &Path) -> Result<PathBuf, String> {
+impl Options {
+    fn out_or_default(&self) -> PathBuf {
+        self.out.clone().unwrap_or_else(default_out)
+    }
+}
+
+/// Parses `[ELF] [--elf PATH] [--out PATH]`. A bare first argument is the ELF.
+fn parse_options(args: &[String]) -> Result<Options, String> {
+    let mut opts = Options::default();
+    let mut it = args.iter().peekable();
+    if let Some(first) = it.peek() {
+        if !first.starts_with("--") {
+            opts.elf = Some(PathBuf::from(*first));
+            it.next();
+        }
+    }
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--elf" => {
+                let path = it.next().ok_or("--elf needs a path")?;
+                opts.elf = Some(PathBuf::from(path));
+            }
+            "--out" => {
+                let path = it.next().ok_or("--out needs a path")?;
+                opts.out = Some(PathBuf::from(path));
+            }
+            other => return Err(format!("unexpected argument `{other}`\n{USAGE}")),
+        }
+    }
+    Ok(opts)
+}
+
+/// Refuses to continue unless the gate variable is exactly `1`.
+fn check_gate(value: Option<&str>) -> Result<(), String> {
+    if value == Some("1") {
+        Ok(())
+    } else {
+        Err(format!(
+            "refusing to build an update: set {GATE_VAR}=1 after reading the warning"
+        ))
+    }
+}
+
+/// Prints the bold warning that the image must not be flashed yet.
+fn print_warning() {
+    const BOLD: &str = "\x1b[1m";
+    const RESET: &str = "\x1b[0m";
+    eprintln!("{BOLD}WARNING: GUPDATE.GCD is an unverified firmware image.{RESET}");
+    eprintln!("{BOLD}It must NOT be flashed until Phase 0 confirms there is no{RESET}");
+    eprintln!("{BOLD}integrity check and a recovery path (docs/plan.md).{RESET}");
+}
+
+/// Builds `fw` for the watch target and packs it into the update file.
+fn build_update(opts: Options) -> Result<PathBuf, String> {
+    check_gate(env::var(GATE_VAR).ok().as_deref())?;
+    print_warning();
+    let elf = match &opts.elf {
+        Some(path) => path.clone(),
+        None => build_fw()?,
+    };
+    pack_to(&elf, &opts.out_or_default())
+}
+
+/// Runs `cargo build -p fw --release --target <FW_TARGET>` and returns the ELF.
+fn build_fw() -> Result<PathBuf, String> {
+    let cargo = env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+    let status = Command::new(cargo)
+        .current_dir(workspace_root())
+        .args(["build", "-p", "fw", "--release", "--target", FW_TARGET])
+        .status()
+        .map_err(|e| format!("cannot run cargo: {e}"))?;
+    if !status.success() {
+        return Err("building fw failed".into());
+    }
+    Ok(workspace_root()
+        .join("target")
+        .join(FW_TARGET)
+        .join("release")
+        .join("fw"))
+}
+
+/// Packs the ELF at `elf` into a GCD at `out` and returns `out`.
+fn pack_to(elf: &Path, out: &Path) -> Result<PathBuf, String> {
     let fixtures = env::var_os("GCD_FIXTURES_DIR").ok_or("GCD_FIXTURES_DIR is not set")?;
     let template_path = PathBuf::from(fixtures).join(TEMPLATE_NAME);
     let template_bytes =
@@ -53,18 +156,21 @@ fn pack(elf: &Path) -> Result<PathBuf, String> {
     let packed =
         gcd::pack::pack(&template, &[(MAIN_REGION, &image)], None).map_err(|e| e.to_string())?;
 
-    let dir = output_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let out = dir.join("GUPDATE.GCD");
-    fs::write(&out, packed.to_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
-    Ok(out)
+    if let Some(dir) = out.parent() {
+        fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    }
+    fs::write(out, packed.to_bytes()).map_err(|e| format!("{}: {e}", out.display()))?;
+    Ok(out.to_path_buf())
 }
 
-/// The `target` directory of this workspace.
-fn output_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("..")
-        .join("target")
+/// The workspace root: the parent of the `xtask` crate.
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
+}
+
+/// `target/GUPDATE.GCD` under the workspace root.
+fn default_out() -> PathBuf {
+    workspace_root().join("target").join("GUPDATE.GCD")
 }
 
 /// Flattens the loadable segments of an ELF file into a raw image, as
@@ -181,6 +287,30 @@ mod tests {
     #[test]
     fn a_file_with_no_loadable_segments_is_an_error() {
         assert!(flatten(&elf32(&[])).is_err());
+    }
+
+    #[test]
+    fn the_gate_needs_exactly_one() {
+        assert!(check_gate(Some("1")).is_ok());
+        assert!(check_gate(None).is_err());
+        assert!(check_gate(Some("")).is_err());
+        assert!(check_gate(Some("0")).is_err());
+        assert!(check_gate(Some("yes")).is_err());
+    }
+
+    #[test]
+    fn options_take_a_bare_elf_or_flags() {
+        let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let bare = parse_options(&args(&["fw.elf", "--out", "o.gcd"])).unwrap();
+        assert_eq!(bare.elf, Some(PathBuf::from("fw.elf")));
+        assert_eq!(bare.out, Some(PathBuf::from("o.gcd")));
+
+        let flags = parse_options(&args(&["--elf", "fw.elf"])).unwrap();
+        assert_eq!(flags.elf, Some(PathBuf::from("fw.elf")));
+        assert_eq!(flags.out, None);
+
+        assert!(parse_options(&args(&["--elf"])).is_err());
+        assert!(parse_options(&args(&["--bogus"])).is_err());
     }
 
     #[test]
