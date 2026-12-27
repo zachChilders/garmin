@@ -126,7 +126,9 @@ fn packs_the_firmware_into_a_valid_update() {
         return;
     };
     let dir = scratch("pack");
-    let payload: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
+    let mut payload: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
+    // The firmware places an unsecured FSEC (0xFE) at 0x40C, as the FCF guard requires.
+    payload[0x40C] = 0xFE;
     let elf = dir.join("fw.elf");
     std::fs::write(&elf, elf32(&payload)).unwrap();
     let out = dir.join("GUPDATE.GCD");
@@ -157,6 +159,40 @@ fn packs_the_firmware_into_a_valid_update() {
     assert_eq!(main.descriptor().hw_id(), Some(0x0c04));
     assert_eq!(main.descriptor().binary_len(), Some(payload.len() as u32));
     assert_eq!(main.payload(), payload);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn refuses_an_image_that_would_secure_the_chip_and_writes_nothing() {
+    let Some(fixtures) = std::env::var_os("GCD_FIXTURES_DIR").map(PathBuf::from) else {
+        eprintln!("skipped: GCD_FIXTURES_DIR is unset");
+        return;
+    };
+    let dir = scratch("fcf-refuse");
+    let mut payload: Vec<u8> = (0..5000u32).map(|i| (i * 7 % 251) as u8).collect();
+    payload[0x40C] = 0xFC; // SEC = 0b00: secures the device
+    let elf = dir.join("fw.elf");
+    std::fs::write(&elf, elf32(&payload)).unwrap();
+    let out = dir.join("GUPDATE.GCD");
+
+    let result = run(
+        &[
+            "--elf",
+            elf.to_str().unwrap(),
+            "--out",
+            out.to_str().unwrap(),
+        ],
+        Some("1"),
+        Some(&fixtures),
+    );
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(!result.status.success(), "{stderr}");
+    assert!(stderr.contains("refusing"), "{stderr}");
+    assert!(
+        !out.exists(),
+        "nothing may be written when the FCF check refuses"
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }
