@@ -10,7 +10,9 @@ publish.workspace = true
 # binary, so `cargo test --workspace` is unaffected.
 [target.'cfg(all(target_arch = "arm", target_os = "none"))'.dependencies]
 cortex-m = { version = "0.7", features = ["critical-section-single-core"] }
-cortex-m-rt = "0.7"
+# set-vtor: Reset writes the vector table address (0x3000, from memory.x) to VTOR.
+# Without it VTOR stays at 0x0, and exceptions go to the table at 0x0. UNVERIFIED ON HARDWARE.
+cortex-m-rt = { version = "0.7", features = ["set-vtor"] }
 # Logging over RTT, behind the `logging` feature (UNVERIFIED ON HARDWARE).
 defmt = { version = "0.3", optional = true }
 defmt-rtt = { version = "0.4", optional = true }

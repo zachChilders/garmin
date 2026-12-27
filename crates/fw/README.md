@@ -46,6 +46,7 @@ DEFMT_LOG=info cargo build -p fw --release --target thumbv7em-none-eabihf --feat
 - `fw` must be idle in `main`.
 - `fw-bringup` must log its banner and consecutive heartbeats.
 - The reset vector must be inside the image at `0x3000`.
+- VTOR must be `0x3000`. The `set-vtor` feature of cortex-m-rt (enabled in `Cargo.toml`) makes Reset write it. The script reads VTOR through QEMU's GDB stub, because the monitor's memory dump cannot see the SCB.
 
 QEMU starts a Cortex-M core from the vector table at `0x0`, not at `0x3000`. The script therefore copies the image's own vector table (the first `0x400` bytes at `0x3000`) to `0x0`. This stands in for the bootloader's handoff, which is checkpoint C-P2-2 and is not confirmed. A pass says nothing about the watch's chip, clocks, timing, peripherals or flash security.
 

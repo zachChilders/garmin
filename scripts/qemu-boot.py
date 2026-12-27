@@ -85,9 +85,16 @@ class Qemu:
         vectors.write_bytes(vector_table(elf))
         # -icount slows the emulated clock, so the 1 KiB RTT buffer does not
         # wrap over the banner before it is read.
+        # The GDB stub reads the core's private peripherals (SCB), which pmemsave
+        # cannot see. A free port is taken first, then handed to QEMU.
+        probe = socket.socket()
+        probe.bind(("127.0.0.1", 0))
+        self.gdb_port = probe.getsockname()[1]
+        probe.close()
         self.proc = subprocess.Popen(
             ["qemu-system-arm", "-M", "mps2-an386", "-kernel", str(elf)]
             + ["-device", f"loader,file={vectors},addr=0"]
+            + ["-gdb", f"tcp:127.0.0.1:{self.gdb_port}"]
             + ["-icount", "shift=6", "-display", "none", "-serial", "null"]
             + ["-monitor", "none", "-qmp", f"unix:{sock},server=on,wait=off"]
             + ["-d", "int,guest_errors,unimp", "-D", str(self.log)]
@@ -133,6 +140,46 @@ class Qemu:
         self.command("pmemsave", val=address, size=size, filename=str(path))
         return path.read_bytes()
 
+    def gdb_read(self, address, size):
+        """Reads memory through QEMU's GDB stub (remote protocol `m` packet).
+
+        Unlike `pmemsave`, this reaches the core's private peripherals, such as the
+        SCB at 0xE000E000, so it is the way to read VTOR."""
+        if not hasattr(self, "gdb"):
+            self.gdb = self._connect_gdb()
+        payload = f"m{address:x},{size:x}"
+        checksum = sum(payload.encode()) % 256
+        self.gdb.sendall(f"${payload}#{checksum:02x}".encode())
+        buf = b""
+        while True:
+            chunk = self.gdb.recv(256)
+            if not chunk:
+                raise BootError("GDB stub closed the connection")
+            buf += chunk
+            start = buf.find(b"$")
+            end = buf.find(b"#", start) if start >= 0 else -1
+            if end >= 0 and len(buf) >= end + 3:
+                self.gdb.sendall(b"+")
+                reply = buf[start + 1 : end].decode()
+                break
+        if reply.startswith("E") or len(reply) != 2 * size:
+            raise BootError(f"GDB read of 0x{address:x} failed: {reply!r}")
+        return bytes.fromhex(reply)
+
+    def _connect_gdb(self):
+        deadline = time.monotonic() + 10
+        while True:
+            conn = socket.socket()
+            try:
+                conn.connect(("127.0.0.1", self.gdb_port))
+                conn.settimeout(10)
+                return conn
+            except OSError:
+                conn.close()
+                if self.proc.poll() is not None or time.monotonic() > deadline:
+                    raise BootError("QEMU GDB stub did not accept a connection")
+                time.sleep(0.05)
+
     def pc(self):
         text = self.command(
             "human-monitor-command", **{"command-line": "info registers"}
@@ -148,6 +195,17 @@ class Qemu:
     def close(self):
         self.proc.kill()
         self.proc.wait()
+
+
+VTOR_ADDR = 0xE000ED08  # System Control Block: vector table offset register.
+
+
+def check_vtor(qemu):
+    """VTOR must be the image base, so exceptions use the image's own table (set-vtor)."""
+    (vtor,) = struct.unpack("<I", qemu.gdb_read(VTOR_ADDR, 4))
+    if vtor != IMAGE_BASE:
+        raise BootError(f"VTOR is 0x{vtor:x}, expected 0x{IMAGE_BASE:x}")
+    return f"VTOR 0x{vtor:x}"
 
 
 def check_base(elf):
@@ -218,10 +276,11 @@ def main():
                 qemu = Qemu(elf, tmp)
                 try:
                     result = check(qemu, elf)
+                    vtor = check_vtor(qemu)
                     qemu.check_no_exception()
                 finally:
                     qemu.close()
-            print(f"PASS {name}: {result}; {base}")
+            print(f"PASS {name}: {result}; {base}; {vtor}")
         except BootError as error:
             failed = True
             print(f"FAIL {name}: {error}")
