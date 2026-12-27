@@ -213,9 +213,16 @@ class FcfTest(unittest.TestCase):
         with self.assertRaisesRegex(swd.FcfError, "MEEN"):
             swd.check_fcf(0x400, fcf_image(0xA2))
 
-    def test_backdoor_key_off_is_refused(self):
-        with self.assertRaisesRegex(swd.FcfError, "KEYEN"):
-            swd.check_fcf(0x400, fcf_image(0x12))
+    def test_backdoor_key_off_is_a_warning_not_a_refusal(self):
+        status = swd.check_fcf(0x400, fcf_image(0x12))
+        self.assertIn("warning", status)
+        self.assertIn("backdoor key", status)
+
+    def test_standard_unsecured_0xfe_is_accepted(self):
+        # 0xFE: SEC unsecured, mass erase enabled, backdoor key off (warning only).
+        status = swd.check_fcf(0x400, fcf_image(0xFE))
+        self.assertIn("unsecured and mass-erasable", status)
+        self.assertIn("warning", status)
 
     def test_partial_coverage_without_fsec_is_refused(self):
         # Covers 0x400-0x407 only: FSEC cannot be verified.

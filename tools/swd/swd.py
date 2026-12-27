@@ -17,10 +17,11 @@ Every subcommand that writes flash also needs --i-have-c-p2-5b-cleared.
 
 SAFETY: flash and recover also run check_fcf() on the image. If the image covers the
 Kinetis Flash Configuration Field (0x400-0x40F), the FSEC byte at 0x40C is read, and
-the write is refused when it would secure the device, disable mass erase, or turn off
-backdoor-key access. That kind of write can lock the SWD port permanently. The bit
-meanings are recalled from the Kinetis manual and are UNVERIFIED against the datasheet
-for this part. --i-understand-fcf-may-lock-the-chip bypasses that check only.
+the write is refused when it would secure the device or disable mass erase. Either can
+lock the SWD port permanently. Backdoor-key off is only a warning. FSEC 0xFE, the
+standard unsecured value, is accepted. The bit meanings are recalled from the Kinetis
+manual and are UNVERIFIED against the datasheet for this part.
+--i-understand-fcf-may-lock-the-chip bypasses the refusal only.
 """
 
 import argparse
@@ -77,8 +78,10 @@ def check_fcf(base, image, override=False):
     """Refuse an image whose FSEC byte would lock the chip.
 
     `image` is the bytes to be written at `base`. Returns a short status string.
-    Raises FcfError when the write would secure the device, disable mass erase, or
-    turn off backdoor-key access. `override` only skips the refusal, not the check.
+    Raises FcfError when the write would secure the device or disable mass erase.
+    Backdoor-key off is reported as a warning only: it does not lock SWD by itself,
+    and the standard unsecured value 0xFE has it off. `override` only skips the
+    refusal, not the check.
     """
     end = base + len(image)
     if end <= FCF_START or base >= FCF_END:
@@ -89,16 +92,20 @@ def check_fcf(base, image, override=False):
             "cannot verify it"
         )
     fsec = image[FSEC_ADDR - base]
-    problems = []
+    hard = []
     if fsec & 0b11 != UNSECURED:
-        problems.append("SEC would secure the device")
+        hard.append("SEC would secure the device")
     if (fsec >> 4) & 0b11 == UNSECURED:
-        problems.append("MEEN would disable mass erase")
+        hard.append("MEEN would disable mass erase")
+    warnings = []
     if (fsec >> 6) & 0b11 != UNSECURED:
-        problems.append("KEYEN would turn off backdoor-key access")
-    if not problems:
-        return f"FSEC 0x{fsec:02X} leaves the chip unsecured and mass-erasable"
-    message = f"FSEC 0x{fsec:02X}: " + "; ".join(problems)
+        warnings.append("backdoor key is off (warning only; does not lock SWD by itself)")
+    if not hard:
+        status = f"FSEC 0x{fsec:02X} leaves the chip unsecured and mass-erasable"
+        if warnings:
+            status += "; warning: " + "; ".join(warnings)
+        return status
+    message = f"FSEC 0x{fsec:02X}: " + "; ".join(hard)
     if override:
         return message + " (overridden by --i-understand-fcf-may-lock-the-chip)"
     raise FcfError(message + "; refusing (permanent SWD lockout risk)")

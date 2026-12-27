@@ -21,9 +21,9 @@ checks them before anything else.
 
 - **SAFETY: lockout guard.** `flash` and `recover` check the Kinetis Flash Configuration
   Field (`0x400-0x40F`). If the image covers it, the FSEC byte at `0x40C` is read, and
-  the write is refused when it would secure the device, disable mass erase, or turn off
-  backdoor-key access. Each of these can lock SWD permanently. An erased FCF reads
-  `0xFF` and is refused. A partial overlap that does not include `0x40C` is refused as
+  the write is refused when it would secure the device or disable mass erase. Either can
+  lock SWD permanently. Backdoor-key off is a warning only. The standard unsecured value
+  `0xFE` is accepted. An erased FCF reads `0xFF` and is refused (SEC is secured). A partial overlap that does not include `0x40C` is refused as
   unverifiable. The bit meanings are recalled from the Kinetis manual and are
   **UNVERIFIED against the datasheet for this part**. Owner: check them before any flash.
   `--i-understand-fcf-may-lock-the-chip` skips this refusal only. Do not pass it unless
