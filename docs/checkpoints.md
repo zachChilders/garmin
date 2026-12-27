@@ -29,4 +29,6 @@ them in one pass later. Agents never execute these.
 
 | C-P3-6 | 3 | Before any USB test: (a) confirm the `GARMIN/GUPDATE.GCD` install path on the spare watch (Phase 0 step 2) and what the stock updater does with a file there; (b) report whether the loader scans for a staged file at boot, reads a flag, or needs a reset into a specific entry. Do not enable the `usb-msc` feature on a flashed image until (a) and (b) are answered and the storage layout is mapped (C-P2-6). Confirms or corrects `docs/design/usb-msc.md`. Not run by agents. | P3-6 (UNVERIFIED ON HARDWARE) |
 
+| C-P4-2 | 4 | On the spare watch over SWD, after C0b and C-P2-6: (a) read the boot sector of the internal or external volume the watch mounts, at the address C-P2-6 finds, and report whether it is FAT12, FAT16 or FAT32, its sector size, cluster size and FAT size; (b) compare those fields with `crates/fs` `parse_boot_sector` and report any field it rejects. Confirms or corrects the choice of FAT in `crates/fs` (`docs/re/subsystems.md`). Not run by agents. | P4-2 (UNVERIFIED ON HARDWARE) |
+
 Tasks append rows here as they add checkpoints.

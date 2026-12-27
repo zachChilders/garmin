@@ -12,14 +12,17 @@
 //! layout in `docs/re/flash-map.md` is still unknown, so this crate only
 //! parses what is on the device. It does not assume where the device is.
 //!
-//! # Scope so far
+//! # Scope
 //!
 //! - [`BlockDevice`]: sector reads and writes. [`RamDisk`] is the in-memory device.
 //! - [`Volume::mount`]: parses the boot sector and classifies the volume as
 //!   FAT12, FAT16 or FAT32 by its cluster count, as the Microsoft specification
-//!   defines it.
+//!   defines it. It rejects a FAT too small for the cluster count, and a FAT32
+//!   volume that has fixed root entries.
+//! - [`Volume::list_root`], [`Volume::read_file`] and the cluster-chain walk:
+//!   read-only. Chains that loop or leave the data area are [`Error::BadChain`].
 //!
-//! Directory listing, file read and write are not written yet.
+//! File create and write are not written yet. They are follow-up work.
 
 #![no_std]
 
@@ -228,19 +231,28 @@ impl<D: BlockDevice> Volume<D> {
         Ok(buf)
     }
 
-    /// One byte of the first FAT, at byte offset `off` within the FAT.
-    fn fat_byte(&self, off: u32) -> Result<u8, Error> {
-        let bps = u32::from(self.layout.bytes_per_sector);
-        let buf = self.sector_buf(self.layout.fat_start() + off / bps)?;
+    /// One byte of the first FAT, at byte offset `off` within the FAT. An
+    /// offset past the end of the FAT is `BadChain`: the cluster is out of range.
+    fn fat_byte(&self, off: u64) -> Result<u8, Error> {
+        let bps = u64::from(self.layout.bytes_per_sector);
+        let fat_bytes = u64::from(self.layout.sectors_per_fat) * bps;
+        if off >= fat_bytes {
+            return Err(Error::BadChain);
+        }
+        let sector = u64::from(self.layout.fat_start()) + off / bps;
+        let sector = u32::try_from(sector).map_err(|_| Error::BadChain)?;
+        let buf = self.sector_buf(sector)?;
         Ok(buf[(off % bps) as usize])
     }
 
     /// The FAT entry for `cluster`: the next cluster in its chain, or an
-    /// end-of-chain value. Read from the first FAT copy.
+    /// end-of-chain value. Read from the first FAT copy. Offsets are computed
+    /// in `u64`, so a large cluster number is an error, not an overflow.
     pub fn fat_entry(&self, cluster: u32) -> Result<u32, Error> {
+        let c = u64::from(cluster);
         match self.layout.fat_type {
             FatType::Fat12 => {
-                let off = cluster + cluster / 2;
+                let off = c + c / 2;
                 let v = u16::from_le_bytes([self.fat_byte(off)?, self.fat_byte(off + 1)?]);
                 Ok(u32::from(if cluster & 1 == 1 {
                     v >> 4
@@ -249,17 +261,17 @@ impl<D: BlockDevice> Volume<D> {
                 }))
             }
             FatType::Fat16 => {
-                let off = cluster * 2;
+                let off = c * 2;
                 Ok(u32::from(u16::from_le_bytes([
                     self.fat_byte(off)?,
                     self.fat_byte(off + 1)?,
                 ])))
             }
             FatType::Fat32 => {
-                let off = cluster * 4;
+                let off = c * 4;
                 let mut b = [0u8; 4];
                 for (i, byte) in b.iter_mut().enumerate() {
-                    *byte = self.fat_byte(off + i as u32)?;
+                    *byte = self.fat_byte(off + i as u64)?;
                 }
                 Ok(u32::from_le_bytes(b) & 0x0FFF_FFFF)
             }
@@ -457,12 +469,17 @@ pub fn parse_boot_sector(boot: &[u8; SECTOR_SIZE], device_sectors: u32) -> Resul
         data_clusters: 0,
     };
     let root_sectors = layout.root_dir_sectors();
-    let overhead =
-        u32::from(reserved_sectors) + u32::from(fat_count) * sectors_per_fat + root_sectors;
-    if overhead >= total_sectors {
+    // Overhead is computed in u64, so a bogus FAT size cannot overflow.
+    let overhead = u64::from(reserved_sectors)
+        + u64::from(fat_count) * u64::from(sectors_per_fat)
+        + u64::from(root_sectors);
+    let total = u64::from(total_sectors);
+    if overhead >= total {
         return Err(Error::BadBootSector("no room for data clusters"));
     }
-    let data_clusters = (total_sectors - overhead) / u32::from(sectors_per_cluster);
+    let data_clusters = (total - overhead) / u64::from(sectors_per_cluster);
+    let data_clusters =
+        u32::try_from(data_clusters).map_err(|_| Error::BadBootSector("too many clusters"))?;
     layout.data_clusters = data_clusters;
     layout.fat_type = if data_clusters < 4085 {
         FatType::Fat12
@@ -471,11 +488,25 @@ pub fn parse_boot_sector(boot: &[u8; SECTOR_SIZE], device_sectors: u32) -> Resul
     } else {
         FatType::Fat32
     };
+    // The first FAT must hold an entry for every cluster: the two reserved
+    // entries plus the data clusters.
+    let bits: u64 = match layout.fat_type {
+        FatType::Fat12 => 12,
+        FatType::Fat16 => 16,
+        FatType::Fat32 => 32,
+    };
+    let fat_bits = u64::from(sectors_per_fat) * u64::from(bytes_per_sector) * 8;
+    if (u64::from(data_clusters) + 2) * bits > fat_bits {
+        return Err(Error::BadBootSector("FAT too small for the cluster count"));
+    }
     if layout.fat_type == FatType::Fat32 {
-        layout.root_cluster = root_cluster32;
+        if root_entries != 0 {
+            return Err(Error::BadBootSector("FAT32 with fixed root entries"));
+        }
         if root_cluster32 < 2 {
             return Err(Error::BadBootSector("FAT32 root cluster below 2"));
         }
+        layout.root_cluster = root_cluster32;
     } else if root_entries == 0 {
         return Err(Error::BadBootSector("FAT12/16 with no root entries"));
     }
@@ -519,13 +550,13 @@ mod tests {
 
     #[test]
     fn cluster_count_decides_the_type() {
-        // 1 reserved + 2 FATs x 1 sector + 1 root sector = 4 overhead sectors.
-        // The data clusters are total - 4 when there is one sector per cluster.
+        // 1 reserved + 2 FATs x 16 sectors + 1 root sector = 34 overhead sectors.
+        // Sixteen sectors of FAT hold 16 x 512 x 8 / 12 entries for FAT12 and
+        // 16 x 512 / 2 entries for FAT16, enough for either count checked here.
         let fat16_like = |data: u32| {
-            let total = data + 4;
+            let total = data + 34;
             let mut image = fat12_image(total as u16);
-            // A FAT16 boot sector sets its own FAT size; keep 1 sector per FAT.
-            image[22..24].copy_from_slice(&1u16.to_le_bytes());
+            image[22..24].copy_from_slice(&16u16.to_le_bytes());
             RamDisk::from_image(image).unwrap()
         };
         assert_eq!(

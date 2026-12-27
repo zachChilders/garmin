@@ -126,3 +126,63 @@ fn entries_after_the_end_marker_are_ignored() {
     let names: Vec<String> = parse_entries(&bytes).into_iter().map(|e| e.name).collect();
     assert_eq!(names, ["FIRST.TXT"]);
 }
+
+#[test]
+fn a_huge_fat_size_is_an_error_not_an_overflow() {
+    let mut image = blank(64);
+    image[22..24].copy_from_slice(&0u16.to_le_bytes());
+    image[36..40].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert!(Volume::mount(RamDisk::from_image(image).unwrap()).is_err());
+}
+
+#[test]
+fn a_huge_cluster_number_is_an_error_not_an_overflow() {
+    let vol = Volume::mount(RamDisk::from_image(hello_image()).unwrap()).unwrap();
+    assert_eq!(vol.fat_entry(u32::MAX), Err(Error::BadChain));
+    let entry = DirEntry {
+        name: "HUGE".into(),
+        attr: 0,
+        first_cluster: u32::MAX,
+        size: 5,
+    };
+    assert_eq!(vol.read_file(&entry), Err(Error::BadChain));
+}
+
+#[test]
+fn a_fat_too_small_for_its_clusters_is_rejected() {
+    // 4196 data clusters need far more FAT than one sector holds.
+    let image = blank(4200);
+    assert!(Volume::mount(RamDisk::from_image(image).unwrap()).is_err());
+}
+
+/// A FAT32 image: 70000 sectors, 600 sectors per FAT, root cluster 2.
+fn fat32_image(root_entries: u16) -> Vec<u8> {
+    let total: u32 = 70_000;
+    let mut image = vec![0u8; total as usize * SECTOR_SIZE];
+    image[11..13].copy_from_slice(&512u16.to_le_bytes());
+    image[13] = 1;
+    image[14..16].copy_from_slice(&32u16.to_le_bytes());
+    image[16] = 2;
+    image[17..19].copy_from_slice(&root_entries.to_le_bytes());
+    image[19..21].copy_from_slice(&0u16.to_le_bytes());
+    image[22..24].copy_from_slice(&0u16.to_le_bytes());
+    image[32..36].copy_from_slice(&total.to_le_bytes());
+    image[36..40].copy_from_slice(&600u32.to_le_bytes());
+    image[44..48].copy_from_slice(&2u32.to_le_bytes());
+    image[510] = 0x55;
+    image[511] = 0xAA;
+    image
+}
+
+#[test]
+fn a_fat32_volume_mounts_with_no_fixed_root_entries() {
+    let vol = Volume::mount(RamDisk::from_image(fat32_image(0)).unwrap()).unwrap();
+    assert_eq!(vol.layout().fat_type, fs::FatType::Fat32);
+    assert_eq!(vol.layout().root_cluster, 2);
+}
+
+#[test]
+fn a_fat32_volume_with_fixed_root_entries_is_rejected() {
+    let disk = RamDisk::from_image(fat32_image(16)).unwrap();
+    assert!(Volume::mount(disk).is_err());
+}
