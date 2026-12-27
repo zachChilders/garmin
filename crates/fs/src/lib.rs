@@ -25,6 +25,7 @@
 
 extern crate alloc;
 
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -42,6 +43,10 @@ pub enum Error {
     BadSignature,
     /// A field of the boot sector is zero or inconsistent.
     BadBootSector(&'static str),
+    /// A cluster chain loops, leaves the data area, or is shorter than the file.
+    BadChain,
+    /// The entry is a directory, not a file.
+    IsDirectory,
 }
 
 /// Sector-addressed storage.
@@ -194,6 +199,190 @@ impl<D: BlockDevice> Volume<D> {
     pub fn device(&self) -> &D {
         &self.device
     }
+}
+
+const ATTR_VOLUME: u8 = 0x08;
+const ATTR_DIRECTORY: u8 = 0x10;
+const ATTR_LONG_NAME: u8 = 0x0F;
+
+/// One directory entry. `name` is the 8.3 name, as `NAME.EXT`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DirEntry {
+    pub name: String,
+    pub attr: u8,
+    pub first_cluster: u32,
+    pub size: u32,
+}
+
+impl DirEntry {
+    /// True for a subdirectory.
+    pub fn is_dir(&self) -> bool {
+        self.attr & ATTR_DIRECTORY != 0
+    }
+}
+
+impl<D: BlockDevice> Volume<D> {
+    fn sector_buf(&self, lba: u32) -> Result<[u8; SECTOR_SIZE], Error> {
+        let mut buf = [0u8; SECTOR_SIZE];
+        self.device.read(lba, &mut buf)?;
+        Ok(buf)
+    }
+
+    /// One byte of the first FAT, at byte offset `off` within the FAT.
+    fn fat_byte(&self, off: u32) -> Result<u8, Error> {
+        let bps = u32::from(self.layout.bytes_per_sector);
+        let buf = self.sector_buf(self.layout.fat_start() + off / bps)?;
+        Ok(buf[(off % bps) as usize])
+    }
+
+    /// The FAT entry for `cluster`: the next cluster in its chain, or an
+    /// end-of-chain value. Read from the first FAT copy.
+    pub fn fat_entry(&self, cluster: u32) -> Result<u32, Error> {
+        match self.layout.fat_type {
+            FatType::Fat12 => {
+                let off = cluster + cluster / 2;
+                let v = u16::from_le_bytes([self.fat_byte(off)?, self.fat_byte(off + 1)?]);
+                Ok(u32::from(if cluster & 1 == 1 {
+                    v >> 4
+                } else {
+                    v & 0x0FFF
+                }))
+            }
+            FatType::Fat16 => {
+                let off = cluster * 2;
+                Ok(u32::from(u16::from_le_bytes([
+                    self.fat_byte(off)?,
+                    self.fat_byte(off + 1)?,
+                ])))
+            }
+            FatType::Fat32 => {
+                let off = cluster * 4;
+                let mut b = [0u8; 4];
+                for (i, byte) in b.iter_mut().enumerate() {
+                    *byte = self.fat_byte(off + i as u32)?;
+                }
+                Ok(u32::from_le_bytes(b) & 0x0FFF_FFFF)
+            }
+        }
+    }
+
+    fn is_end_of_chain(&self, value: u32) -> bool {
+        match self.layout.fat_type {
+            FatType::Fat12 => value >= 0xFF8,
+            FatType::Fat16 => value >= 0xFFF8,
+            FatType::Fat32 => value >= 0x0FFF_FFF8,
+        }
+    }
+
+    /// The data clusters of the chain that starts at `first`, in order. A
+    /// chain that loops, or that points outside the data area, is an error.
+    pub fn chain(&self, first: u32) -> Result<Vec<u32>, Error> {
+        let max = self.layout.data_clusters + 2;
+        let mut out = Vec::new();
+        let mut cluster = first;
+        loop {
+            if !(2..max).contains(&cluster) {
+                return Err(Error::BadChain);
+            }
+            if out.len() as u32 >= self.layout.data_clusters {
+                return Err(Error::BadChain);
+            }
+            out.push(cluster);
+            let next = self.fat_entry(cluster)?;
+            if self.is_end_of_chain(next) {
+                return Ok(out);
+            }
+            cluster = next;
+        }
+    }
+
+    fn cluster_lba(&self, cluster: u32) -> u32 {
+        self.layout.data_start() + (cluster - 2) * u32::from(self.layout.sectors_per_cluster)
+    }
+
+    /// The bytes of `clusters`, concatenated.
+    fn read_clusters(&self, clusters: &[u32]) -> Result<Vec<u8>, Error> {
+        let spc = usize::from(self.layout.sectors_per_cluster);
+        let per = spc * SECTOR_SIZE;
+        let mut out = vec![0u8; clusters.len() * per];
+        for (i, &cluster) in clusters.iter().enumerate() {
+            self.device
+                .read(self.cluster_lba(cluster), &mut out[i * per..(i + 1) * per])?;
+        }
+        Ok(out)
+    }
+
+    /// The entries of the root directory.
+    pub fn list_root(&self) -> Result<Vec<DirEntry>, Error> {
+        let bytes = match self.layout.fat_type {
+            FatType::Fat32 => {
+                let chain = self.chain(self.layout.root_cluster)?;
+                self.read_clusters(&chain)?
+            }
+            _ => {
+                let sectors = self.layout.root_dir_sectors() as usize;
+                let mut buf = vec![0u8; sectors * SECTOR_SIZE];
+                for i in 0..sectors {
+                    self.device.read(
+                        self.layout.root_dir_start() + i as u32,
+                        &mut buf[i * SECTOR_SIZE..(i + 1) * SECTOR_SIZE],
+                    )?;
+                }
+                buf
+            }
+        };
+        Ok(parse_entries(&bytes))
+    }
+
+    /// The bytes of a file, cut to its recorded size.
+    pub fn read_file(&self, entry: &DirEntry) -> Result<Vec<u8>, Error> {
+        if entry.is_dir() {
+            return Err(Error::IsDirectory);
+        }
+        if entry.size == 0 {
+            return Ok(Vec::new());
+        }
+        let chain = self.chain(entry.first_cluster)?;
+        let mut data = self.read_clusters(&chain)?;
+        let size = entry.size as usize;
+        if data.len() < size {
+            return Err(Error::BadChain);
+        }
+        data.truncate(size);
+        Ok(data)
+    }
+}
+
+/// Parses 32-byte directory entries. Stops at the first entry that starts with
+/// `0x00`; skips deleted entries, long-name entries and volume labels.
+pub fn parse_entries(bytes: &[u8]) -> Vec<DirEntry> {
+    let mut out = Vec::new();
+    for entry in bytes.as_chunks::<32>().0.iter() {
+        if entry[0] == 0x00 {
+            break;
+        }
+        let attr = entry[11];
+        if entry[0] == 0xE5 || attr == ATTR_LONG_NAME || attr & ATTR_VOLUME != 0 {
+            continue;
+        }
+        let base = String::from_utf8_lossy(&entry[0..8]).trim_end().to_string();
+        let ext = String::from_utf8_lossy(&entry[8..11])
+            .trim_end()
+            .to_string();
+        let name = if ext.is_empty() {
+            base
+        } else {
+            alloc::format!("{base}.{ext}")
+        };
+        let cluster = (u32::from(u16_at(entry, 20)) << 16) | u32::from(u16_at(entry, 26));
+        out.push(DirEntry {
+            name,
+            attr,
+            first_cluster: cluster,
+            size: u32_at(entry, 28),
+        });
+    }
+    out
 }
 
 fn u16_at(b: &[u8], at: usize) -> u16 {
