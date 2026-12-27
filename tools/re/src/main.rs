@@ -22,6 +22,7 @@ use capstone::prelude::*;
 use clap::{Parser, Subcommand};
 use gcd::descriptor;
 
+mod base;
 mod cfg;
 mod flow;
 mod isa;
@@ -91,6 +92,9 @@ enum Command {
         #[arg(long = "entry", value_parser = parse_hex)]
         entries: Vec<u32>,
     },
+    /// Score candidate load bases by string-pointer hits (the base finder). Pass
+    /// region 0x02bd; base 0 is used for the scan, and the candidate bases are tried.
+    Base,
     /// Group loads and stores by the peripheral base they go through, with
     /// offsets, widths and read-modify-write counts.
     Periph,
@@ -447,6 +451,7 @@ fn run(cli: &Cli, fixtures: &Path) -> Result<(), String> {
         Command::Branches => flow::cmd_branches(&image)?,
         Command::Reach { entries } => cfg::cmd_reach(&image, &reset_or(&image, entries)?)?,
         Command::Periph => flow::cmd_periph(&image)?,
+        Command::Base => base::cmd_base(&image)?,
         Command::Handoff { entries } => cfg::cmd_handoff(&image, &reset_or(&image, entries)?)?,
         Command::Isa => {
             let insns = disassemble(&image)?;
