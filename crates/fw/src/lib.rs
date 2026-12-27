@@ -8,3 +8,7 @@
 
 #[cfg(feature = "clocks")]
 pub mod clocks;
+
+/// Watch face, timekeeping and the first app loop (P4-8). UNVERIFIED ON HARDWARE.
+/// Host-tested; not called by the firmware binaries yet.
+pub mod app;
