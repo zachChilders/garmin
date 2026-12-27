@@ -17,8 +17,15 @@ work=$(mktemp -d)
 
 cd "$work"
 svd2rust -i "$svd" --target cortex-m
-# svd2rust writes lib.rs (and possibly device.x) to the current directory.
+# svd2rust writes lib.rs and, for device linking, possibly build.rs and device.x,
+# to the current directory. Copy the link files into the crate before the temp
+# directory is removed, or the device link fails.
 form -i lib.rs -o "$crate/src/"
+for file in build.rs device.x; do
+  if [ -f "$file" ]; then
+    cp "$file" "$crate/$file"
+  fi
+done
 cd "$crate"
 rustfmt --edition 2021 src/lib.rs
 rm -rf "$work"

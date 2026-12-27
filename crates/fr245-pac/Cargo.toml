@@ -10,6 +10,11 @@ publish.workspace = true
 # (svd/fr245-main.svd).
 #
 # No dependencies yet: the stub needs none. When scripts/gen-pac.sh output is
-# committed, the generated code needs `cortex-m = "0.7"` and `vcell = "0.1"`
-# added here.
+# committed, the owner adds these to this file:
+#   cortex-m = "0.7"        (generated code)
+#   vcell = "0.1"           (generated code)
+#   critical-section = "1"  (generated code, if svd2rust 0.37 emits it)
+#   cortex-m-rt = "0.7"     (only for the `rt` feature, which links device.x)
+# Also copy build.rs and device.x from the generator's output (done by
+# scripts/gen-pac.sh) so the device link works.
 [dependencies]
