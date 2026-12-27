@@ -86,15 +86,62 @@ Two runs pass the default filter (six or more bytes, with four lowercase letters
 - `Forerunner 245` at `0x1ffc907a`: the product name.
 - `scaciC` at `0x1ffc327d`: probably code bytes, not text.
 
-## Not in this note
+## VTOR, app jump and flash-controller writes (R4)
 
-- Jump-to-application and flash-write candidates. An earlier revision of the tool
-  reported them. The merged tool does not, so the earlier figures are dropped here
-  and not claimed. Adding a branch or candidate subcommand would be a separate task.
+Two new subcommands, `stores` and `branches`, in `tools/re/src/flow.rs`. They track
+register values along the linear Thumb sweep, for at most 64 instructions after each
+write. A linear sweep does not follow control flow, so every hit below is a candidate
+with its address, not a data-flow result.
+
+```
+GCD_FIXTURES_DIR=<fixtures> cargo run -p fr245-re -- --region 0x0505 --base 0x1ffc0000 stores
+GCD_FIXTURES_DIR=<fixtures> cargo run -p fr245-re -- --region 0x0505 --base 0x1ffc0000 branches
+```
+
+### VTOR write: found
+
+- **Store at `0x1ffc3262`:** `str r3, [r4, #8]`. The base register holds `0xe000ed00`,
+  so the store goes to VTOR `0xe000ed08`.
+- **Value stored: `0x1ffc0000`.** This is the loader's own base, not the application's base
+  `0x00000000`. Both values come from literal loads at `0x1ffc325e` and `0x1ffc3260`.
+- The `bpl` at `0x1ffc324c` falls through to the store, so the store runs on both paths of
+  that branch. Whether that function runs during boot is not verified yet.
+- Only one store to `0xe000ed08` appears in the sweep.
+
+### App jump: not found
+
+- 52 register branches (`bx` or `blx` on a register) appear, plus 173 returns through `lr`.
+- Literal-valued targets: `bx r0` at `0x1ffc0204` to `0x1ffc3231`, which is inside the loader.
+  Two `blx` to `0x40064000`, which is a peripheral address and not code. None of the literal
+  targets falls in the application range (`0x00000000`-`0x004d8000`).
+- Two sequences load a value from memory, then branch on it: `ldr r3,[r3]`, `ldr r3,[r3]`,
+  `bx r3` at `0x1ffc0b40`-`0x1ffc0b42`, and `ldr r3,[r3,#4]`, `bx r3` at
+  `0x1ffc0b4c`-`0x1ffc0b4e`. The base words come from literal-pool entries that the
+  linear sweep decodes as code, so their values are unknown. These look like calls through
+  a table, not a jump to the application. Not confirmed.
+- The "load SP, then `bx`" pattern from the plan does not appear with a known application
+  address. No `msr msp` before a branch to the application was found.
+
+### Flash-controller writes: stores found, block not identified
+
+Every candidate block has stores in this region. Counts are candidate store sites from the
+sweep, not confirmed flash writes:
+
+| Block | Candidate store sites |
+|---|---|
+| `0x40064000` | 43 |
+| `0x400a1000` | 38 |
+| `0x40047000` | 8 |
+| `0x400da000` | 57 |
+
+Which of the four is the flash controller is not identified. That needs the SVD (Phase 2).
+The `0x40064000` block has byte stores in one cluster around `0x1ffc1f78`-`0x1ffc1fa0`, which
+is also where its first literal load is. That is consistent with a register sequence but does
+not establish it.
 
 ## Next
 
-1. Find the boot code that sets VTOR or copies the vector table, if any.
+1. Confirm the VTOR write at `0x1ffc3262` is on the boot path: find callers of its function.
 2. Identify the peripherals behind `0x40064000`, `0x400a1000`, `0x40047000` and `0x400da000` (SVD, Phase 2).
 3. Decode the default handler at `0x1ffc7f64`.
-4. Check which loads of the peripheral addresses are stores to flash-controller registers, by reading the code around them.
+4. Resolve the table-based branches at `0x1ffc0b42` and `0x1ffc0b4e`: find what fills the table, and whether it holds an application address.
