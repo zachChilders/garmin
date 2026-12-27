@@ -28,6 +28,8 @@ clocks = []
 
 [dependencies]
 usb-msc = { path = "../usb-msc", optional = true }
+display = { path = "../display" }
+input = { path = "../input" }
 
 [[bin]]
 name = "fw"

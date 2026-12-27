@@ -1,0 +1,49 @@
+//! 5 x 7 bitmap font for the watch face: digits, colon, period and space.
+//!
+//! UNVERIFIED ON HARDWARE. This is a plain text font for drawing time and date. It
+//! is not a copy of any stock Garmin font. Each row is 5 bits, with the leftmost
+//! pixel in bit 4.
+
+/// Glyph width in pixels.
+pub const WIDTH: u16 = 5;
+/// Glyph height in pixels.
+pub const HEIGHT: u16 = 7;
+
+/// Rows for `c`, or `None` if the font has no glyph for it.
+pub fn glyph(c: char) -> Option<[u8; 7]> {
+    Some(match c {
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F],
+        '3' => [0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        ':' => [0x00, 0x04, 0x04, 0x00, 0x04, 0x04, 0x00],
+        '.' => [0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C],
+        ' ' => [0x00; 7],
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_supported_glyph_is_five_bits_wide() {
+        for c in "0123456789:. ".chars() {
+            for row in glyph(c).unwrap() {
+                assert_eq!(row & 0xE0, 0, "glyph {c:?} has a bit above column 4");
+            }
+        }
+    }
+
+    #[test]
+    fn unknown_characters_have_no_glyph() {
+        assert_eq!(glyph('x'), None);
+    }
+}
