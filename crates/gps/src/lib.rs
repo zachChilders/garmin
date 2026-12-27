@@ -197,7 +197,7 @@ fn parse_gga(f: &[&str]) -> Result<Gga, Error> {
         quality,
         satellites,
         hdop_milli: decimal_field(get(f, 7), 3, 7)?.map(to_u32).transpose()?,
-        altitude_mm: decimal_field(get(f, 8), 3, 8)?
+        altitude_mm: signed_decimal_field(get(f, 8), 3, 8)?
             .map(|v| i32::try_from(v).map_err(|_| Error::BadField(8)))
             .transpose()?,
     })
@@ -323,6 +323,16 @@ fn angle(
         _ => return Err(Error::BadField(hemi_index)),
     };
     i32::try_from(micro * sign).map_err(|_| Error::BadField(value_index))
+}
+
+/// An optional decimal field that may start with `-` (for example altitude
+/// below sea level). A lone `-` is an error.
+fn signed_decimal_field(s: &str, places: u32, index: usize) -> Result<Option<i64>, Error> {
+    match s.strip_prefix('-') {
+        Some("") => Err(Error::BadField(index)),
+        Some(rest) => Ok(decimal_field(rest, places, index)?.map(|v| -v)),
+        None => decimal_field(s, places, index),
+    }
 }
 
 /// An optional decimal field, scaled by `10^places`.
@@ -540,6 +550,17 @@ mod tests {
         assert!(parse(&at).is_ok());
         let lon_past = sentence("GPGGA,123519,4807.038,N,18030.000,E,1,08,0.9,545.4,M,,,");
         assert_eq!(parse(&lon_past), Err(Error::BadField(3)));
+    }
+
+    #[test]
+    fn negative_altitude_is_parsed() {
+        // Altitude below sea level, for example -12.3 m.
+        let g = gga(&sentence(
+            "GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,-12.3,M,46.9,M,,",
+        ));
+        assert_eq!(g.altitude_mm, Some(-12_300));
+        let bare = sentence("GPGGA,123519,4807.038,N,01131.000,E,1,08,0.9,-,M,46.9,M,,");
+        assert_eq!(parse(&bare), Err(Error::BadField(8)));
     }
 
     #[test]
