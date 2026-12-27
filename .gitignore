@@ -8,3 +8,7 @@
 *.elf
 fixtures/
 local/
+
+# Python bytecode from tools/swd tests
+__pycache__/
+*.pyc

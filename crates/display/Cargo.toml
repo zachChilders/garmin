@@ -1,0 +1,13 @@
+[package]
+name = "display"
+description = "Framebuffer and memory-LCD command encoder. UNVERIFIED ON HARDWARE. no_std, host-tested"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[features]
+# Target transport glue. Empty until fr245-pac has SPI (P3-1 PAC is a stub). UNVERIFIED ON HARDWARE.
+watch = []
+
+[dependencies]
