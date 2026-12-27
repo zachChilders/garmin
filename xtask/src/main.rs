@@ -23,6 +23,9 @@ mod fcf;
 const TEMPLATE_NAME: &str = "Forerunner245_1370.gcd";
 /// Block type of the main application region.
 const MAIN_REGION: u16 = 0x02bd;
+/// Physical load base of the 0x02bd image (C1, #43). The first 0x3000 bytes are the
+/// bootloader, which this update does not replace. Keep in step with crates/fw/memory.x.
+const IMAGE_BASE: u32 = 0x3000;
 
 /// Rust target for the firmware (see docs/re/cpu-target.md).
 const FW_TARGET: &str = "thumbv7em-none-eabihf";
@@ -189,8 +192,11 @@ fn pack_to(elf: &Path, out: &Path) -> Result<PathBuf, String> {
     let elf_bytes = fs::read(elf).map_err(|e| format!("{}: {e}", elf.display()))?;
     let image = flatten(&elf_bytes)?;
     // Refuse before anything is written: an FSEC that secures the chip locks
-    // out SWD permanently. The check mirrors tools/swd (fcf.rs).
-    if let fcf::Report::Unsecured { warnings, .. } = fcf::check_fcf(0, &image)? {
+    // out SWD permanently. The check runs at the image's real base. The 0x02bd
+    // image starts at 0x3000 and does not cover the FCF at 0x400, so the check
+    // reports NotCovered and nothing is refused. It applies only to an image
+    // that covers the FCF, which is a bootloader image. The check mirrors tools/swd.
+    if let fcf::Report::Unsecured { warnings, .. } = fcf::check_fcf(IMAGE_BASE, &image)? {
         for warning in warnings {
             eprintln!("warning: FCF: {warning}");
         }
@@ -234,9 +240,9 @@ fn flatten(data: &[u8]) -> Result<Vec<u8>, String> {
         .map(|(addr, _)| *addr)
         .min()
         .ok_or("the ELF file has no loadable segments")?;
-    if base != 0 {
+    if base != u64::from(IMAGE_BASE) {
         return Err(format!(
-            "the lowest load address is 0x{base:x}, but the 0x02bd region is linked at 0x0; refusing"
+            "the lowest load address is 0x{base:x}, but the 0x02bd region is linked at 0x{IMAGE_BASE:x}; refusing"
         ));
     }
     let end = parts
@@ -322,15 +328,23 @@ mod tests {
 
     #[test]
     fn segments_go_to_their_load_addresses_with_zero_gaps() {
-        let elf = elf32(&[(0, &[1, 2]), (4, &[3])]);
+        let elf = elf32(&[(0x3000, &[1, 2]), (0x3004, &[3])]);
         assert_eq!(flatten(&elf).unwrap(), [1, 2, 0, 0, 3]);
     }
 
     #[test]
-    fn a_lowest_load_address_other_than_zero_is_refused() {
-        let elf = elf32(&[(0x0800_0000, &[9, 8, 7])]);
+    fn the_image_base_is_0x3000() {
+        let elf = elf32(&[(0x3000, &[9, 8, 7])]);
+        assert_eq!(flatten(&elf).unwrap(), [9, 8, 7]);
+    }
+
+    #[test]
+    fn a_lowest_load_address_other_than_0x3000_is_refused() {
+        let elf = elf32(&[(0, &[9, 8, 7])]);
         let err = flatten(&elf).unwrap_err();
-        assert!(err.contains("0x8000000"), "{err}");
+        assert!(err.contains("linked at 0x3000"), "{err}");
+        let elf = elf32(&[(0x0800_0000, &[9, 8, 7])]);
+        assert!(flatten(&elf).is_err());
     }
 
     #[test]

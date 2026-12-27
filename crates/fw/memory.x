@@ -1,7 +1,14 @@
 /* Memory layout for the Forerunner 245 main image (skeleton).
  *
- * FLASH: the main image is linked at base 0x00000000 (docs/re/02bd-header.md),
- * and the region is 0x4d8000 bytes long (the stock 0x02bd region).
+ * FLASH: the 0x02bd main image is linked at base 0x00003000 (C1, #43; evidence in
+ * docs/re/02bd-header.md). The reset handler sits at image offset 0x1f0, which is
+ * physical 0x31f0. The region's stock length is 0x4d8000 bytes, so the length
+ * here keeps the end at 0x4d8000. UNVERIFIED ON HARDWARE.
+ *
+ * The Kinetis flash configuration field is NOT in this image. It lives in the
+ * bootloader, in the first 0x3000 bytes, which the 0x02bd update does not replace.
+ * Physical 0x400 is inside this image's code, so the image must not place an FCF
+ * there. See crates/fw/README.md.
  *
  * RAM: the stock initial stack pointer is 0x2001b330 (docs/plan.md). The RAM
  * window is taken to end there, so the stack starts at the top of RAM and
@@ -9,13 +16,6 @@
  * assumption, not confirmed by hardware (Phase 0). */
 MEMORY
 {
-  FLASH (rx)  : ORIGIN = 0x00000000, LENGTH = 0x004D8000
+  FLASH (rx)  : ORIGIN = 0x00003000, LENGTH = 0x004D8000 - 0x00003000
   RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 0x0001B330
 }
-
-/* Kinetis flash configuration field (FCF) at 0x400-0x40F, between the vector
- * table and .text. The vector table fills 0x000-0x3FF with 240 interrupts, so
- * .text starts after the field. This is set here, not by PROVIDE in link.x,
- * which would put .text at the end of the vector table. Kinetis hypothesis,
- * UNVERIFIED ON HARDWARE (see src/main.rs and C-S1). */
-_stext = 0x00000410;
