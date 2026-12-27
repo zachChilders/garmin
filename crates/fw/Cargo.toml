@@ -21,6 +21,10 @@ panic-probe = { version = "0.3", features = ["print-defmt"], optional = true }
 logging = ["dep:defmt", "dep:defmt-rtt", "dep:panic-probe"]
 # USB mass-storage skeleton (compile-only). UNVERIFIED ON HARDWARE. See docs/design/usb-msc.md.
 usb-msc = ["dep:usb-msc"]
+# Clock and power bring-up code (UNVERIFIED ON HARDWARE). Not called by the
+# default firmware. Its pure helpers are host-tested with
+# `cargo test -p fw --features clocks`.
+clocks = []
 
 [dependencies]
 usb-msc = { path = "../usb-msc", optional = true }

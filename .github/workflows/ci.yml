@@ -23,6 +23,8 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --workspace
+      - name: Test the fw clocks helpers (UNVERIFIED ON HARDWARE)
+        run: cargo test -p fw --features clocks
 
   firmware:
     runs-on: ubuntu-latest
