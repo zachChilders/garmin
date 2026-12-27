@@ -10,6 +10,8 @@
 
 #![cfg_attr(all(target_arch = "arm", target_os = "none"), no_std, no_main)]
 
+mod watchdog;
+
 #[cfg(all(target_arch = "arm", target_os = "none"))]
 mod firmware {
     use core::panic::PanicInfo;
@@ -24,7 +26,13 @@ mod firmware {
         }
     }
 
-    /// Hard fault: nothing to recover to yet, so sleep.
+    /// Hard fault. UNVERIFIED ON HARDWARE.
+    ///
+    /// Current behaviour: sleeps in `wfi`. It stores no record and does not reset.
+    /// Planned behaviour, once `fr245-pac` exists (C-P3-1): take the stacked
+    /// frame with `watchdog::Frame::from_stacked`, encode a `watchdog::Record` of
+    /// kind `HardFault` into a RAM block that survives reset, then reset the
+    /// chip. The record format and the decision to reset are in `watchdog.rs`.
     #[exception]
     unsafe fn HardFault(_frame: &ExceptionFrame) -> ! {
         loop {
