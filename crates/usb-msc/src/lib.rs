@@ -141,6 +141,11 @@ impl<'a, S: Storage> Msc<'a, S> {
         self.storage.block_count()
     }
 
+    /// The underlying storage, for inspection in tests and bring-up. Writes must still go through [`Msc::write`].
+    pub fn storage(&self) -> &S {
+        &self.storage
+    }
+
     /// Reads blocks. Reads are not policed; the host may read anything the device presents.
     pub fn read(&mut self, lba: u32, buf: &mut [u8]) -> Result<(), Error<S::Error>> {
         self.storage.read(lba, buf).map_err(Error::Storage)
@@ -242,8 +247,42 @@ mod tests {
     }
 
     #[test]
-    fn msc_refuses_writes_under_the_default_policy_and_storage_is_untouched() {
+    fn refused_writes_never_reach_storage() {
+        // Protected block 1, allowed blocks 0..4, and a read-only test with no allowlist at all.
+        let allow = [Range::new(0, 4)];
+        let protect = [Range::new(1, 1)];
         let mut msc = Msc::new(
+            Ram {
+                blocks: [7; 8],
+                writes: 0,
+            },
+            Policy::new(&allow, &protect),
+            4,
+        );
+        // Protected: overlaps an allowed range, but the protected range wins.
+        assert_eq!(
+            msc.write(1, &[1, 2, 3, 4]),
+            Err(Error::Denied(Denied::Protected))
+        );
+        // Not allowed: block 9 is outside the allowlist.
+        assert_eq!(
+            msc.write(9, &[1, 2, 3, 4]),
+            Err(Error::Denied(Denied::NotAllowed))
+        );
+        // Bad range: a partial block.
+        assert_eq!(
+            msc.write(0, &[1, 2, 3]),
+            Err(Error::Denied(Denied::BadRange))
+        );
+        // None of the refused writes reached storage, and the data is unchanged.
+        assert_eq!(msc.storage().writes, 0);
+        let mut out = [0u8; 8];
+        msc.read(0, &mut out[..4]).unwrap();
+        msc.read(1, &mut out[4..]).unwrap();
+        assert_eq!(out, [7; 8]);
+
+        // The same policy with no allowlist refuses everything, including the default case.
+        let mut ro = Msc::new(
             Ram {
                 blocks: [7; 8],
                 writes: 0,
@@ -252,13 +291,10 @@ mod tests {
             4,
         );
         assert_eq!(
-            msc.write(0, &[1, 2, 3, 4]),
+            ro.write(0, &[1, 2, 3, 4]),
             Err(Error::Denied(Denied::NotAllowed))
         );
-        assert_eq!(
-            msc.write(0, &[1, 2, 3, 4]),
-            Err(Error::Denied(Denied::NotAllowed))
-        );
+        assert_eq!(ro.storage().writes, 0);
     }
 
     #[test]
