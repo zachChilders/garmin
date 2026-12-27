@@ -10,3 +10,6 @@ publish.workspace = true
 capstone = "0.14"
 clap = { version = "4", features = ["derive"] }
 gcd = { path = "../../crates/gcd", features = ["std"] }
+
+[dev-dependencies]
+svd-parser = "0.14"
