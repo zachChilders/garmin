@@ -111,8 +111,10 @@ pub struct Dump {
 /// `original_filename`. Trailing bytes after the end record are not dumped.
 ///
 /// A field list and its values become one binary group when the binary
-/// records of its block type follow them directly. Any other record is
-/// dumped as its type plus its payload, so [`compile`] rebuilds it exactly.
+/// records of its block type follow them directly. The group records its
+/// record sizes in `chunk_sizes` when they are not the default split, so
+/// [`compile`] rebuilds the same records. Any other record is dumped as its
+/// type plus its payload, so [`compile`] rebuilds it exactly.
 pub fn dump(gcd: &Gcd, basename: &str, source: &str) -> Result<Dump, Error> {
     let records = gcd.records();
     let mut recipe = format!(
@@ -131,7 +133,15 @@ pub fn dump(gcd: &Gcd, basename: &str, source: &str) -> Result<Dump, Error> {
                 .iter()
                 .flat_map(|r| r.payload().iter().copied())
                 .collect();
+            let chunks: Vec<usize> = records[first..run.end]
+                .iter()
+                .map(|r| r.payload().len())
+                .collect();
             recipe.push_str(&format!("\n[BLOCK_{i}]\nfrom_file = {path}\n"));
+            if chunks != default_chunks(data.len()) {
+                let list: Vec<String> = chunks.iter().map(|n| format!("0x{n:x}")).collect();
+                recipe.push_str(&format!("chunk_sizes = {}\n", list.join(" ")));
+            }
             for field in run.descriptor.fields() {
                 recipe.push_str(&format!(
                     "0x{:04x} = {}\n",
@@ -294,9 +304,11 @@ fn bad(section: &Section, key: &str) -> Error {
 }
 
 /// A `from_file` section: a field list, its values, and the binary records
-/// read from the file. The file is split into records of at most
-/// [`MAX_BLOCK_LEN`] bytes, and a file whose length is an exact multiple of
-/// that gets a trailing empty record, as in the Python reference.
+/// read from the file. Without a `chunk_sizes` key, the file is split as the
+/// Python reference splits it (see [`default_chunks`]). With one, the listed
+/// sizes are the record lengths, and they must add up to the file length. A
+/// dump writes `chunk_sizes` only when the real record sizes differ from the
+/// default, so older recipes are unchanged.
 fn binary_group<F>(section: &Section, read: &mut F, out: &mut Vec<Record>) -> Result<(), Error>
 where
     F: FnMut(&str) -> io::Result<Vec<u8>>,
@@ -338,17 +350,48 @@ where
     )?);
     out.push(Record::new(TYPE_VALUES, descriptor.values_payload())?);
 
-    let mut pos = 0;
-    loop {
-        let end = (pos + MAX_BLOCK_LEN).min(data.len());
-        out.push(Record::new(block, data[pos..end].to_vec())?);
-        let n = end - pos;
-        pos = end;
-        if n < MAX_BLOCK_LEN {
-            break;
+    let chunks = match section.get("chunk_sizes") {
+        Some(text) => {
+            let sizes = parse_chunk_sizes(text).ok_or_else(|| bad(section, "chunk_sizes"))?;
+            let total = sizes.iter().try_fold(0usize, |a, &n| a.checked_add(n));
+            if total != Some(data.len()) {
+                return Err(bad(section, "chunk_sizes"));
+            }
+            sizes
         }
+        None => default_chunks(data.len()),
+    };
+    let mut pos = 0;
+    for n in chunks {
+        out.push(Record::new(block, data[pos..pos + n].to_vec())?);
+        pos += n;
     }
     Ok(())
+}
+
+/// The record sizes the Python reference writes for `len` bytes: full
+/// [`MAX_BLOCK_LEN`] records, then a shorter last one. A length that is an
+/// exact multiple gets a trailing empty record, and so does an empty file.
+fn default_chunks(len: usize) -> Vec<usize> {
+    let mut sizes = Vec::new();
+    let mut pos = 0;
+    loop {
+        let n = (len - pos).min(MAX_BLOCK_LEN);
+        sizes.push(n);
+        pos += n;
+        if n < MAX_BLOCK_LEN {
+            return sizes;
+        }
+    }
+}
+
+/// Parses a `chunk_sizes` value: one or more integers, each a record length.
+fn parse_chunk_sizes(text: &str) -> Option<Vec<usize>> {
+    let sizes: Option<Vec<usize>> = text
+        .split_whitespace()
+        .map(|t| parse_int(t).and_then(|n| usize::try_from(n).ok()))
+        .collect();
+    sizes.filter(|v| !v.is_empty())
 }
 
 /// Encodes a field value from the recipe. Numeric values must be `0x` hex,
@@ -652,6 +695,96 @@ mod tests {
             .map(|r| r.payload().len())
             .collect();
         assert_eq!(sizes, [MAX_BLOCK_LEN, 0]);
+    }
+
+    #[test]
+    fn default_chunks_match_the_python_split() {
+        assert_eq!(default_chunks(0), [0]);
+        assert_eq!(default_chunks(10), [10]);
+        assert_eq!(default_chunks(MAX_BLOCK_LEN), [MAX_BLOCK_LEN, 0]);
+        assert_eq!(
+            default_chunks(2 * MAX_BLOCK_LEN + 5),
+            [MAX_BLOCK_LEN, MAX_BLOCK_LEN, 5]
+        );
+    }
+
+    /// A recipe with one binary group of `data`, with `extra` lines in the
+    /// group's section (for example a `chunk_sizes` key).
+    fn group_recipe(extra: &str) -> String {
+        format!("{OK_HEADER}{}{extra}", binary_body("in.bin"))
+    }
+
+    fn sizes_of(gcd: &Gcd) -> Vec<usize> {
+        gcd.records()[2..]
+            .iter()
+            .map(|r| r.payload().len())
+            .collect()
+    }
+
+    #[test]
+    fn chunk_sizes_are_honoured_and_rebuild_the_records() {
+        let data = vec![0x5au8; 0x50];
+        let recipe = group_recipe("chunk_sizes = 0x40 0x10\n");
+        let gcd = compile(&recipe, |_| Ok(data.clone())).unwrap();
+        assert_eq!(sizes_of(&gcd), [0x40, 0x10]);
+        assert_eq!(binaries(&gcd).unwrap()[0].payload(), data);
+    }
+
+    #[test]
+    fn chunk_sizes_must_add_up_to_the_file_length() {
+        let data = vec![0u8; 0x50];
+        let short = group_recipe("chunk_sizes = 0x40 0x0f\n");
+        let err = compile(&short, |_| Ok(data.clone())).unwrap_err();
+        assert_eq!(
+            err,
+            Error::BadValue {
+                section: "BLOCK_0".into(),
+                key: "chunk_sizes".into()
+            }
+        );
+    }
+
+    #[test]
+    fn chunk_sizes_reject_empty_and_non_numeric_values() {
+        let data = vec![0u8; 4];
+        for bad in ["chunk_sizes =\n", "chunk_sizes = four\n"] {
+            let recipe = group_recipe(bad);
+            assert!(
+                matches!(
+                    compile(&recipe, |_| Ok(data.clone())),
+                    Err(Error::BadValue { .. })
+                ),
+                "{bad:?} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn chunk_larger_than_the_payload_limit_is_a_record_error() {
+        let data = vec![0u8; MAX_PAYLOAD_LEN + 1];
+        let recipe = group_recipe(&format!("chunk_sizes = 0x{:x}\n", data.len()));
+        assert!(matches!(
+            compile(&recipe, |_| Ok(data.clone())),
+            Err(Error::Record(_))
+        ));
+    }
+
+    #[test]
+    fn dump_writes_chunk_sizes_only_when_they_differ_from_the_default() {
+        let data = vec![0x33u8; 0x50];
+
+        let custom = compile(&group_recipe("chunk_sizes = 0x40 0x10\n"), |_| {
+            Ok(data.clone())
+        })
+        .unwrap();
+        let dumped = dump(&custom, "/base/c", "c.gcd").unwrap();
+        assert!(dumped.recipe.contains("chunk_sizes = 0x40 0x10\n"));
+        let rebuilt = compile(&dumped.recipe, |_| Ok(dumped.files[0].1.clone())).unwrap();
+        assert_eq!(rebuilt.to_bytes(), custom.to_bytes());
+
+        let default = compile(&group_recipe(""), |_| Ok(data.clone())).unwrap();
+        let dumped = dump(&default, "/base/d", "d.gcd").unwrap();
+        assert!(!dumped.recipe.contains("chunk_sizes"));
     }
 
     #[test]
