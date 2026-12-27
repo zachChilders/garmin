@@ -17,5 +17,5 @@ MEMORY
  * table and .text. The vector table fills 0x000-0x3FF with 240 interrupts, so
  * .text starts after the field. This is set here, not by PROVIDE in link.x,
  * which would put .text at the end of the vector table. Kinetis hypothesis,
- * UNVERIFIED ON HARDWARE (see src/main.rs and C-S1). */
+ * UNVERIFIED ON HARDWARE (see build.rs and C-S1). */
 _stext = 0x00000410;
