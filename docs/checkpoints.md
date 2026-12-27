@@ -8,5 +8,6 @@ them in one pass later. Agents never execute these.
 |----|-------|------------------------|-------------|
 | C0 | 0 | Flash signature-test GCDs; report accept/reject + current fw version | operator (files ready in ~/src/garmin-work/sigtest) |
 | C0b | 0 | Open spare watch; read main-MCU markings; SWD dump all flash | operator |
+| C-P2-1 | 2 | After C0b, on the spare watch over SWD: halt at reset, set a DWT data-read watchpoint over the app image's flash range (range from the C0b dump), run to the app jump, and report every read that hits the range before the jump, the PC of the jump, and the value of VTOR at the jump. Confirms or rules out the static verdict in `docs/re/loader-verify.md`. Not run by agents. | P2-1 (UNVERIFIED ON HARDWARE) |
 
 Tasks append rows here as they add checkpoints.
